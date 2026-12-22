@@ -2,8 +2,8 @@
  * - Own files: network first (so updates show immediately), cached copy when offline.
  * - CDN libraries and fonts: cached after first load.
  * - Google Apps Script API calls are never cached. */
-const VERSION = 'fintrack-v1.1.0';
-const CORE = ['./', 'index.html', 'pay.html', 'css/styles.css', 'js/config.js', 'js/app.js', 'js/pdf.js', 'js/pay.js', 'assets/icon.svg', 'manifest.webmanifest'];
+const VERSION = 'fintrack-v1.2.0';
+const CORE = ['./', 'index.html', 'pay.html', 'css/styles.css', 'js/config.js', 'js/app.js', 'js/pdf.js', 'js/tools.js', 'js/personal.js', 'js/pay.js', 'assets/icon.svg', 'assets/icon-192.png', 'assets/icon-512.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
@@ -19,7 +19,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (/script\.google(usercontent)?\.com$/.test(url.hostname) || url.hostname.endsWith('openstreetmap.org')) return;
+  if (/script\.google(usercontent)?\.com$/.test(url.hostname) || url.hostname.endsWith('openstreetmap.org') || url.hostname.endsWith('frankfurter.app')) return;
 
   if (url.origin === self.location.origin) {
     e.respondWith(

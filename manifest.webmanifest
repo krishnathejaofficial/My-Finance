@@ -1,14 +1,25 @@
 {
+  "id": "./",
   "name": "FinTrack - Finance Manager",
   "short_name": "FinTrack",
-  "description": "Interest and daily finance collection manager",
+  "description": "Interest and daily finance collection manager with UPI collect, calendar, notes, personal money and invoices",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#F2F5F8",
   "theme_color": "#0B3B36",
+  "categories": ["finance", "business", "productivity"],
   "icons": [
-    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "UPI collect", "short_name": "UPI QR", "url": "./index.html#/upi", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
+    { "name": "New loan", "url": "./index.html#/new", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Calendar", "url": "./index.html#/calendar", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Calculator", "url": "./index.html#/calc/basic", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] }
   ]
 }

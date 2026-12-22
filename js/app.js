@@ -20,7 +20,7 @@
     syncedAt: LS.get('syncedAt', 0),
     custFilter: 'All', custQuery: '', custSort: 'recent', remTab: 'overdue',
     charts: [], cmap: {}, pmap: {}, loading: false, lastPwd: '',
-    queue: LS.get('queue', []), flushing: false,
+    queue: LS.get('queue', []), flushing: false, priv: LS.get('priv', null),
     locked: false, hiddenAt: 0, pin: ''
   };
 
@@ -267,6 +267,8 @@
       }
       if (action === 'bootstrap' && j.data && j.data.customers) setDb(j.data);
       else if (j.data && j.data.db) setDb(j.data.db);
+      if (action === 'getPrivate' && j.data) setPriv(j.data);
+      else if (j.data && j.data.priv) setPriv(j.data.priv);
       return j.data;
     } catch (e) {
       if (e instanceof TypeError) { const er = new Error('No connection to the server. Check your internet.'); er.offline = true; throw er; }
@@ -284,6 +286,9 @@
     index();
     updateBadge(); updateNet();
   }
+
+  // Admin-only personal space (notes, events, money, invoices).
+  function setPriv(p) { S.priv = p; S.privAt = Date.now(); LS.set('priv', p); }
 
   function index() {
     S.cmap = {}; S.pmap = {};
@@ -375,7 +380,7 @@
   }
 
   function rerender() {
-    const editing = /^#\/(new|edit|settings)/.test(location.hash) || $('#sheet-root').classList.contains('open') ||
+    const editing = /^#\/(new|edit|settings|note\/|invoice-edit|invoice-profile|money-setup|scan|calc\/basic)/.test(location.hash) || $('#sheet-root').classList.contains('open') ||
       (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
     if (!editing) router();
   }
@@ -454,9 +459,8 @@
 
   function setNav(h) {
     const key = (h.match(/^#\/(\w+)/) || [])[1] || 'dashboard';
-    const map = { customer: 'customers', edit: 'customers', settings: 'more', capital: 'more', log: 'more', reports: 'more', bin: 'more', sync: 'more' };
+    const map = Object.assign({ customer: 'customers', edit: 'customers', new: 'customers', settings: 'more', capital: 'more', log: 'more', reports: 'more', bin: 'more', sync: 'more' }, NAV_MAP);
     $$('#bottomnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === (map[key] || key)));
-    $('#bottomnav .fab').hidden = !isAdmin();
   }
 
   function updateBadge() {
@@ -467,6 +471,7 @@
     b.hidden = !n; b.textContent = n > 99 ? '99+' : n;
   }
 
+  const NAV_MAP = {};
   function destroyCharts() { S.charts.forEach(c => { try { c.destroy(); } catch (e) {} }); S.charts = []; }
 
   /* ---------------- router ---------------- */
@@ -649,7 +654,8 @@
     if (!expired && S.token) { try { await api('logout', {}, { silent: true }); } catch (e) {} }
     if (!expired && S.queue.length && !await confirmBox('Unsynced payments', `${S.queue.length} payment(s) recorded offline have not reached the Google Sheet yet. They stay saved on this phone and will sync after you login again.`, { ok: 'Logout anyway' })) return;
     S.token = null; S.role = null; S.mustChange = false; S.db = null; S.serverDb = null; S.cmap = {}; S.pmap = {}; S.locked = false;
-    ['token', 'role', 'mustChange', 'db', 'syncedAt', 'lock', 'pinFails'].forEach(LS.del);
+    S.priv = null;
+    ['token', 'role', 'mustChange', 'db', 'syncedAt', 'lock', 'pinFails', 'priv'].forEach(LS.del);
     if (expired && !quiet) toast('Session expired. Please login again.', 'err');
     location.hash = '#/login';
     router();
@@ -1658,6 +1664,18 @@
         ${menuItem(S.queue.length ? 'cloud-off' : 'cloud-check', S.queue.length ? 'amber' : 'green', 'Pending sync', S.queue.length ? S.queue.length + ' offline payment(s) waiting' : 'All payments synced', 'data-act="nav" data-to="#/sync"')}
         ${isAdmin() ? menuItem('trash-2', 'red', 'Bin', 'Restore deleted items (30 days)', 'data-act="nav" data-to="#/bin"') : ''}
       </div>
+      <div class="sec-title">Tools</div>
+      <div class="menu">
+        ${menuItem('qr-code', 'teal', 'UPI collect', 'Amount QR to show or share', 'data-act="nav" data-to="#/upi"')}
+        ${menuItem('scan-line', 'indigo', 'QR scanner', 'Check any UPI QR before paying', 'data-act="nav" data-to="#/scan"')}
+        ${menuItem('calendar-days', 'red', 'Calendar', 'Festivals, holidays, dues and events', 'data-act="nav" data-to="#/calendar"')}
+        ${menuItem('calculator', 'amber', 'Calculators', 'GST, TDS, EMI, interest, SIP and more', 'data-act="nav" data-to="#/calc"')}
+      </div>
+      ${isAdmin() ? `<div class="sec-title">Personal  |  only you can see</div><div class="menu">
+        ${menuItem('notebook-pen', 'amber', 'Notes', 'Checklists, pins, tags, reminders', 'data-act="nav" data-to="#/notes"')}
+        ${menuItem('piggy-bank', 'green', 'My money', 'Personal income and expenses', 'data-act="nav" data-to="#/money"')}
+        ${menuItem('receipt-text', 'indigo', 'Invoices', 'Freelance invoices as PDF', 'data-act="nav" data-to="#/invoices"')}
+      </div>` : ''}
       ${isAdmin() ? `<div class="sec-title">Admin settings</div><div class="menu">
         ${menuItem('building-2', 'teal', 'Business profile', 'Name, contact, website URL', 'data-act="nav" data-to="#/settings/business"')}
         ${menuItem('qr-code', 'green', 'UPI & payments', s.UPI_ID || 'Not set', 'data-act="nav" data-to="#/settings/upi"')}
@@ -1668,6 +1686,7 @@
       </div>` : ''}
       <div class="sec-title">App</div>
       <div class="menu">
+        ${menuItem('smartphone', 'blue', 'Install as mobile app', 'Home screen icon, works offline', 'data-act="nav" data-to="#/install"')}
         ${menuItem(lockCfg() ? 'lock-keyhole' : 'lock-open', 'teal', 'App lock', lockCfg() ? 'On  |  PIN' + (lockCfg().bio ? ' + fingerprint' : '') : 'Off  |  set a PIN or fingerprint', 'data-act="nav" data-to="#/settings/applock"')}
         <button data-act="theme"><span class="mi c-indigo">${ic(dark ? 'sun' : 'moon')}</span><span>${dark ? 'Light mode' : 'Dark mode'}</span>${ic('chevron-right', 'chev')}</button>
         ${configured() ? '' : menuItem('server', 'teal', 'Backend connection', apiUrl().slice(0, 42) + '...', 'data-act="changeApi"')}
@@ -1743,14 +1762,14 @@
     try {
       const items = await api('getBin', {}, { silent: true });
       if (location.hash !== '#/bin') return;
-      const icon = { Customer: ['user-x', 'c-red'], Payment: ['receipt', 'c-amber'], Capital: ['landmark', 'c-blue'] };
+      const icon = { Customer: ['user-x', 'c-red'], Payment: ['receipt', 'c-amber'], Capital: ['landmark', 'c-blue'], Note: ['notebook-pen', 'c-amber'], Event: ['calendar-days', 'c-violet'], Money: ['piggy-bank', 'c-green'], Invoice: ['receipt-text', 'c-indigo'] };
       view(`<div class="alert info">${ic('info')}<div>Restore anything deleted by mistake within 30 days. After that it is removed permanently.</div></div>
         ${items.length ? items.map(b => `<div class="rem-item"><div class="rem-top"><div class="pi-ic ${(icon[b.type] || icon.Payment)[1]}">${ic((icon[b.type] || icon.Payment)[0])}</div>
           <div class="li-main"><b>${esc(b.name)}</b><small style="white-space:normal">${esc(b.type)} ${esc(b.refId)}  |  ${esc(b.summary)}</small>
           <small>Deleted ${fdt(b.deletedAt)} by ${esc(b.deletedBy)}  |  <span style="color:${b.daysLeft <= 3 ? 'var(--red)' : 'inherit'}">${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left</span></small></div></div>
           <div class="btn-grid" style="margin-top:12px"><button class="btn sm primary" data-act="binRestore" data-id="${esc(b.id)}">${ic('undo-2')} Restore</button>
           <button class="btn sm danger" data-act="binPurge" data-id="${esc(b.id)}">${ic('trash-2')} Delete forever</button></div></div>`).join('')
-          : `<div class="card">${emptyState('trash-2', 'Bin is empty', 'Deleted customers, payments and capital entries appear here')}</div>`}`);
+          : `<div class="card">${emptyState('trash-2', 'Bin is empty', 'Deleted customers, payments, notes, events, money entries and invoices appear here')}</div>`}`);
       icons();
     } catch (e) { toast(e.message, 'err'); }
   }
@@ -2000,6 +2019,19 @@
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
+
+  /* ---------------- extension modules (js/tools.js, js/personal.js) ---------------- */
+  const FT = {
+    S, LS, CFG, $, $$, esc, ic, icons, nf, r2, inr, compact, pad, ymd, pd, today, addDays, addMonths, MON, DAYS,
+    fd, fds, fdt, dayName, diffDays, rel, initials, avColor, avatar, isAdmin, isIOS, normPhone, waLink, smsLink, set,
+    api, setPriv, toast, sheet, closeSheet, confirmBox, setTop, view, emptyState, menuItem, fld, pwdField,
+    qrCanvas, upiUrl, downloadBlob, blobToB64, copyText, shareSheet, schedule, scheduleRows, dueNow, gcalLink,
+    openPaySheet, destroyCharts, router, time12, to24,
+    route: (re, fn) => ROUTES.push([re, fn]),
+    act: o => Object.assign(ACT, o),
+    nav: o => Object.assign(NAV_MAP, o)
+  };
+  (window.FT_EXT || []).forEach(f => { try { f(FT); } catch (e) { console.error(e); } });
 
   if (S.db) setDb(S.db, true);
   if (S.token && lockCfg()) S.locked = true;

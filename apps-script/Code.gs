@@ -1,7 +1,7 @@
 /* =====================================================================
  * FinTrack - Interest & Finance Collection Manager
  * Backend : Google Apps Script (bound to a Google Sheet)
- * Version : 1.0.0
+ * Version : 1.2.0
  *
  * HOW TO INSTALL (short version - full steps in README.md)
  *  1. Create a blank Google Sheet (any name).
@@ -17,8 +17,8 @@
  * ===================================================================== */
 
 const APP_NAME = 'FinTrack';
-const APP_VERSION = '1.1.0';
-const SETUP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
+const SETUP_VERSION = '1.2.0';
 const DEFAULT_PASSWORD = 'admin@123';
 const SESSION_HOURS = 12;
 const REMEMBER_DAYS = 30;
@@ -29,7 +29,8 @@ const HASH_ROUNDS = 400;
 
 const SH = {
   C: 'Customers', P: 'Payments', K: 'Capital', R: 'Reminders',
-  S: 'Settings', D: 'Dashboard', L: 'Activity Log', B: 'Bin'
+  S: 'Settings', D: 'Dashboard', L: 'Activity Log', B: 'Bin',
+  N: 'Notes', E: 'Events', M: 'My Money', I: 'Invoices', X: 'Private'
 };
 const LANGS = ['English', 'Telugu', 'Hindi', 'Tamil'];
 const LANG_SUFFIX = { English: '', Telugu: '_TE', Hindi: '_HI', Tamil: '_TA' };
@@ -43,7 +44,8 @@ const COLORS = {
 
 const TAB_COLORS = {
   Dashboard: '#0F5C4D', Customers: '#1967D2', Payments: '#137333', Capital: '#7B1FA2',
-  Reminders: '#E37400', Settings: '#5F6368', 'Activity Log': '#9AA0A6', Bin: '#B3261E'
+  Reminders: '#E37400', Settings: '#5F6368', 'Activity Log': '#9AA0A6', Bin: '#B3261E',
+  Notes: '#F9AB00', Events: '#C2185B', 'My Money': '#00897B', Invoices: '#3949AB', Private: '#455A64'
 };
 
 const MONEY_FMT = '[>=10000000]"₹"##\\,##\\,##\\,##0;[>=100000]"₹"##\\,##\\,##0;"₹"##,##0';
@@ -133,6 +135,84 @@ const SCHEMA = {
     ['deletedBy', 'Deleted By', 'text', 90],
     ['data1', 'Data 1', 'text', 60], ['data2', 'Data 2', 'text', 60], ['data3', 'Data 3', 'text', 60],
     ['data4', 'Data 4', 'text', 60], ['data5', 'Data 5', 'text', 60], ['data6', 'Data 6', 'text', 60]
+  ],
+  Notes: [
+    ['id', 'Note ID', 'text', 90],
+    ['title', 'Title', 'text', 200],
+    ['body', 'Note', 'text', 360],
+    ['kind', 'Kind', 'text', 85],
+    ['items', 'Checklist (JSON)', 'text', 160],
+    ['color', 'Colour', 'text', 80],
+    ['tags', 'Tags', 'text', 140],
+    ['pinned', 'Pinned', 'bool', 70],
+    ['archived', 'Archived', 'bool', 80],
+    ['remindAt', 'Remind At', 'text', 135],
+    ['customerId', 'Customer', 'text', 95],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Events: [
+    ['id', 'Event ID', 'text', 90],
+    ['title', 'Title', 'text', 220],
+    ['date', 'Date', 'date', 110],
+    ['endDate', 'End Date', 'date', 110],
+    ['allDay', 'All Day', 'bool', 75],
+    ['startTime', 'Start', 'text', 75],
+    ['endTime', 'End', 'text', 75],
+    ['category', 'Category', 'text', 110],
+    ['repeat', 'Repeat', 'text', 85],
+    ['alert', 'Alert (min before)', 'int', 100],
+    ['location', 'Location', 'text', 180],
+    ['notes', 'Notes', 'text', 260],
+    ['color', 'Colour', 'text', 80],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  'My Money': [
+    ['id', 'Entry ID', 'text', 95],
+    ['date', 'Date', 'date', 110],
+    ['type', 'Type', 'text', 90],
+    ['amount', 'Amount', 'money', 115],
+    ['category', 'Category', 'text', 130],
+    ['account', 'Account', 'text', 120],
+    ['toAccount', 'To Account', 'text', 120],
+    ['party', 'Source / Paid To', 'text', 160],
+    ['method', 'Method', 'text', 90],
+    ['note', 'Note', 'text', 240],
+    ['tags', 'Tags', 'text', 130],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Invoices: [
+    ['id', 'Record ID', 'text', 90],
+    ['number', 'Invoice No', 'text', 120],
+    ['date', 'Invoice Date', 'date', 110],
+    ['dueDate', 'Due Date', 'date', 110],
+    ['status', 'Status', 'text', 95],
+    ['clientName', 'Client', 'text', 170],
+    ['clientCompany', 'Company', 'text', 160],
+    ['clientPhone', 'Phone', 'text', 115],
+    ['clientEmail', 'Email', 'text', 170],
+    ['clientAddress', 'Address', 'text', 220],
+    ['clientGstin', 'Client GSTIN', 'text', 130],
+    ['items', 'Items (JSON)', 'text', 220],
+    ['taxMode', 'Tax Mode', 'text', 100],
+    ['discountType', 'Discount Type', 'text', 90],
+    ['discountValue', 'Discount Value', 'num', 100],
+    ['subtotal', 'Subtotal', 'money', 115],
+    ['discount', 'Discount', 'money', 105],
+    ['tax', 'Tax', 'money', 105],
+    ['total', 'Total', 'money', 120],
+    ['paid', 'Received', 'money', 115],
+    ['paidDate', 'Paid On', 'date', 110],
+    ['notes', 'Notes', 'text', 220],
+    ['terms', 'Terms', 'text', 220],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Private: [
+    ['id', 'Key', 'text', 160],
+    ['value', 'Value (JSON)', 'text', 600]
   ],
   'Activity Log': [
     ['ts', 'Timestamp', 'datetime', 150],
@@ -265,7 +345,12 @@ const ACTIONS = {
   rememberDevice:   { role: 'staff', fn: rememberDevice_ },
   getBin:           { role: 'admin', fn: getBin_ },
   restoreBin:       { role: 'admin', fn: restoreBin_, write: true },
-  purgeBin:         { role: 'admin', fn: purgeBin_, write: true }
+  purgeBin:         { role: 'admin', fn: purgeBin_, write: true },
+  holidays:         { role: 'staff', fn: holidays_ },
+  getPrivate:       { role: 'admin', fn: function () { return packPriv_(); } },
+  saveItem:         { role: 'admin', fn: saveItem_, priv: true },
+  deleteItem:       { role: 'admin', fn: deleteItem_, priv: true },
+  savePrivate:      { role: 'admin', fn: savePrivate_, priv: true }
 };
 
 function route_(req) {
@@ -280,15 +365,19 @@ function route_(req) {
   if (def.role === 'admin' && sess.role !== 'admin') throw err_('Only the admin can do this.', 'FORBIDDEN');
   const ctx = { role: sess.role, token: req.token };
 
-  if (!def.write) return def.fn(req, ctx);
+  if (!def.write && !def.priv) return def.fn(req, ctx);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     const result = def.fn(req, ctx);
+    // Personal records (notes, events, money, invoices) only return the private pack.
+    if (def.priv) return { result: result, priv: packPriv_() };
     const db = loadDb_();
     writeDerived_(db);
-    return { result: result, db: pack_(db) };
+    const out = { result: result, db: pack_(db) };
+    if (action === 'restoreBin' && result && result.priv) out.priv = packPriv_();
+    return out;
   } finally {
     lock.releaseLock();
   }
@@ -359,12 +448,12 @@ function setupSheets_() {
   try { ss.setSpreadsheetTimeZone(tz_()); } catch (e) {}
   try { ss.setSpreadsheetLocale('en_IN'); } catch (e) {}
 
-  [SH.C, SH.P, SH.K, SH.R, SH.B, SH.L].forEach(function (n) { formatTable_(ss, n); });
+  [SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.X, SH.B, SH.L].forEach(function (n) { formatTable_(ss, n); });
   setupSettings_(ss);
   setupDashboard_(ss);
 
   try {
-    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.S, SH.B, SH.L].forEach(function (n, i) {
+    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.S, SH.X, SH.B, SH.L].forEach(function (n, i) {
       const s = ss.getSheetByName(n);
       if (s) { ss.setActiveSheet(s); ss.moveActiveSheet(i + 1); }
     });
@@ -447,6 +536,33 @@ function formatTable_(ss, name) {
     rules.push(cf_(tp, 'Payment', COLORS.amber, COLORS.amberText));
     rules.push(cf_(tp, 'Capital', COLORS.blue, COLORS.blueText));
     try { sh.hideColumns(colIdx_(SH.B, 'data1'), 6); } catch (e) {}
+    rules.push(cf_(tp, 'Note', COLORS.amber, COLORS.amberText));
+    rules.push(cf_(tp, 'Event', COLORS.blue, COLORS.blueText));
+    rules.push(cf_(tp, 'Money', COLORS.green, COLORS.greenText));
+    rules.push(cf_(tp, 'Invoice', COLORS.blue, COLORS.blueText));
+  }
+  if (name === SH.M) {
+    const tp = sh.getRange(2, colIdx_(SH.M, 'type'), rows - 1, 1);
+    rules.push(cf_(tp, 'Income', COLORS.green, COLORS.greenText));
+    rules.push(cf_(tp, 'Expense', COLORS.red, COLORS.redText));
+    rules.push(cf_(tp, 'Transfer', COLORS.blue, COLORS.blueText));
+    sh.getRange(2, colIdx_(SH.M, 'amount'), rows - 1, 1).setFontWeight('bold');
+  }
+  if (name === SH.I) {
+    const st = sh.getRange(2, colIdx_(SH.I, 'status'), rows - 1, 1);
+    rules.push(cf_(st, 'Paid', COLORS.green, COLORS.greenText));
+    rules.push(cf_(st, 'Unpaid', COLORS.amber, COLORS.amberText));
+    rules.push(cf_(st, 'Partly paid', COLORS.blue, COLORS.blueText));
+    rules.push(cf_(st, 'Draft', COLORS.grey, '#5F6368'));
+    rules.push(cf_(st, 'Cancelled', COLORS.red, COLORS.redText));
+    sh.getRange(2, colIdx_(SH.I, 'number'), rows - 1, 1).setFontWeight('bold');
+  }
+  if (name === SH.N) {
+    sh.getRange(2, colIdx_(SH.N, 'title'), rows - 1, 1).setFontWeight('bold');
+    sh.getRange(2, colIdx_(SH.N, 'body'), rows - 1, 1).setWrap(true);
+  }
+  if (name === SH.X) {
+    sh.getRange(2, 1, rows - 1, 1).setFontWeight('bold');
   }
   sh.setConditionalFormatRules(rules);
   return sh;
@@ -1367,10 +1483,14 @@ function restoreBin_(req, ctx) {
   } else if (b.type === 'Capital') {
     if (getById_(SH.K, d.entry.id)) throw err_('This entry already exists.');
     appendObj_(SH.K, d.entry);
+  } else if (d.kind && KINDS[d.kind]) {
+    const k = KINDS[d.kind];
+    if (getById_(k.sheet, d.rec.id)) throw err_('This ' + k.label.toLowerCase() + ' already exists.');
+    appendObj_(k.sheet, d.rec);
   }
   deleteById_(SH.B, b.id);
   log_(ctx.role, 'Restored from Bin', b.type + ' ' + b.refId + ' ' + b.name);
-  return { type: b.type, refId: b.refId };
+  return { type: b.type, refId: b.refId, priv: !!d.kind };
 }
 
 function purgeBin_(req, ctx) {
@@ -1467,7 +1587,8 @@ function emailReport_(req, ctx) {
   if (req.base64) {
     const bytes = Utilities.base64Decode(String(req.base64));
     if (bytes.length > 20 * 1024 * 1024) throw err_('Attachment is too large.');
-    opts.attachments = [Utilities.newBlob(bytes, 'application/pdf', clean_(req.filename, 120) || 'report.pdf')];
+    const mime = req.mime === 'image/png' ? 'image/png' : 'application/pdf';
+    opts.attachments = [Utilities.newBlob(bytes, mime, clean_(req.filename, 120) || (mime === 'image/png' ? 'qr.png' : 'report.pdf'))];
   }
   MailApp.sendEmail(list.join(','), clean_(req.subject, 200) || (s.BUSINESS_NAME + ' report'), clean_(req.message, 5000) || 'Please find the report attached.', opts);
   log_(ctx.role, 'Report emailed', list.join(', ') + ' | ' + (req.filename || ''));
@@ -1597,4 +1718,244 @@ function emailCustomers_(db, s) {
       MailApp.sendEmail(c.email, (s.BUSINESS_NAME || APP_NAME) + ' - Payment reminder', body, { name: s.BUSINESS_NAME || APP_NAME });
     } catch (e) {}
   });
+}
+
+/* =====================================================================
+ * PERSONAL SPACE (admin only): notes, calendar events, personal money,
+ * invoices. Never included in the business data that staff receive.
+ * ===================================================================== */
+const NOTE_COLORS = ['default', 'yellow', 'green', 'blue', 'purple', 'pink', 'orange', 'grey'];
+const EVENT_REPEAT = ['None', 'Daily', 'Weekly', 'Monthly', 'Yearly'];
+const MONEY_TYPES = ['Income', 'Expense', 'Transfer'];
+const INVOICE_STATUS = ['Draft', 'Unpaid', 'Partly paid', 'Paid', 'Cancelled'];
+const TAX_MODES = ['None', 'CGST+SGST', 'IGST'];
+const PRIVATE_KEYS = { PF_CONFIG: 20000, INV_PROFILE: 8000, INV_LOGO: 48000 };
+
+const KINDS = {
+  note:    { sheet: SH.N, prefix: 'N', start: 1000, label: 'Note', clean: cleanNote_ },
+  event:   { sheet: SH.E, prefix: 'E', start: 1000, label: 'Event', clean: cleanEvent_ },
+  txn:     { sheet: SH.M, prefix: 'T', start: 100000, label: 'Money', clean: cleanTxn_ },
+  invoice: { sheet: SH.I, prefix: 'I', start: 1000, label: 'Invoice', clean: cleanInvoice_ }
+};
+
+const DEFAULT_INV_PROFILE = {
+  name: 'Krishna Teja', tagline: 'Freelance Services', phone: '', email: '', address: '',
+  gstin: '', pan: '', bankName: '', accountName: '', accountNo: '', ifsc: '', upi: '',
+  prefix: 'INV-', color: '#0F766E', terms: 'Payment due within 7 days. Thank you for your business.',
+  showQr: true, signature: 'Krishna Teja'
+};
+
+function readPrivate_() {
+  const out = {};
+  readTable_(SH.X).forEach(function (r) { out[r.id] = r.value; });
+  return out;
+}
+
+function parseJson_(s, def) { try { return s ? JSON.parse(s) : def; } catch (e) { return def; } }
+
+function packPriv_() {
+  const p = readPrivate_();
+  return {
+    notes: readTable_(SH.N).map(strip_),
+    events: readTable_(SH.E).map(strip_),
+    money: readTable_(SH.M).map(strip_),
+    invoices: readTable_(SH.I).map(strip_),
+    pfConfig: parseJson_(p.PF_CONFIG, null),
+    invProfile: Object.assign({}, DEFAULT_INV_PROFILE, parseJson_(p.INV_PROFILE, {})),
+    invLogo: p.INV_LOGO || '',
+    serverTime: new Date().toISOString()
+  };
+}
+
+function savePrivate_(req, ctx) {
+  const key = String(req.key || '');
+  if (!PRIVATE_KEYS[key]) throw err_('Unknown setting.');
+  const val = typeof req.value === 'string' ? req.value : JSON.stringify(req.value || {});
+  if (val.length > PRIVATE_KEYS[key]) throw err_('This is too large to save. ' + (key === 'INV_LOGO' ? 'Use a smaller logo image.' : ''));
+  if (key === 'INV_LOGO' && val && !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(val)) throw err_('Logo must be a PNG or JPG image.');
+  const sh = sheet_(SH.X), row = findRow_(sh, key);
+  if (row) sh.getRange(row, 2).setValue(val);
+  else appendObj_(SH.X, { id: key, value: val });
+  log_(ctx.role, 'Private setting saved', key);
+  return { key: key };
+}
+
+function saveItem_(req, ctx) {
+  const k = KINDS[req.kind];
+  if (!k) throw err_('Unknown item type.');
+  const rec = k.clean(req.item || {});
+  const id = clean_((req.item || {}).id, 30);
+  if (id) {
+    const cur = getById_(k.sheet, id);
+    if (!cur) throw err_(k.label + ' not found.');
+    writeObj_(k.sheet, Object.assign({}, cur, rec, { id: cur.id, createdAt: cur.createdAt, updatedAt: new Date() }));
+    return { id: cur.id };
+  }
+  if (req.kind === 'invoice' && !rec.number) rec.number = nextInvoiceNo_(rec.date);
+  const nid = nextId_(k.prefix, k.start);
+  appendObj_(k.sheet, Object.assign({ id: nid, createdAt: new Date(), updatedAt: new Date() }, rec));
+  if (req.kind === 'invoice') log_(ctx.role, 'Invoice created', rec.number + ' ' + rec.clientName + ' ' + inr_(rec.total));
+  return { id: nid, number: rec.number };
+}
+
+function deleteItem_(req, ctx) {
+  const k = KINDS[req.kind];
+  if (!k) throw err_('Unknown item type.');
+  const cur = getById_(k.sheet, req.id);
+  if (!cur) throw err_(k.label + ' not found.');
+  const rec = strip_(cur);
+  let name = '', summary = '';
+  if (req.kind === 'note') { name = rec.title || 'Note'; summary = String(rec.body || '').slice(0, 120); }
+  if (req.kind === 'event') { name = rec.title; summary = rec.date + (rec.startTime ? ' ' + rec.startTime : '') + (rec.category ? ' | ' + rec.category : ''); }
+  if (req.kind === 'txn') { name = rec.type + ' ' + inr_(rec.amount); summary = rec.date + ' | ' + rec.category + (rec.party ? ' | ' + rec.party : ''); }
+  if (req.kind === 'invoice') { name = rec.number + ' ' + rec.clientName; summary = inr_(rec.total) + ' | ' + rec.status + ' | ' + rec.date; }
+  toBin_(k.label, rec.id, name, summary, { kind: req.kind, rec: rec }, ctx);
+  deleteById_(k.sheet, rec.id);
+  log_(ctx.role, k.label + ' moved to Bin', rec.id + ' ' + name);
+  return { id: rec.id };
+}
+
+function optDate_(v, label) { return v ? validDate_(v, label) : ''; }
+function hhmm_(v) { const m = String(v || '').match(/^(\d{1,2}):(\d{2})/); if (!m || +m[1] > 23 || +m[2] > 59) return ''; return ('0' + m[1]).slice(-2) + ':' + m[2]; }
+function pick_(v, list, def) { return list.indexOf(v) >= 0 ? v : def; }
+
+function cleanNote_(n) {
+  let items = [];
+  if (Array.isArray(n.items)) items = n.items.slice(0, 200).map(function (i) { return { t: clean_(i && i.t, 300), d: !!(i && i.d) }; }).filter(function (i) { return i.t; });
+  const rec = {
+    title: clean_(n.title, 200), body: clean_(n.body, 20000), kind: n.kind === 'checklist' ? 'checklist' : 'text',
+    items: items.length ? JSON.stringify(items) : '', color: pick_(n.color, NOTE_COLORS, 'default'),
+    tags: clean_(n.tags, 300), pinned: !!n.pinned, archived: !!n.archived,
+    remindAt: /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(n.remindAt || '')) ? String(n.remindAt) : '',
+    customerId: clean_(n.customerId, 20)
+  };
+  if (!rec.title && !rec.body && !items.length) throw err_('Write something in the note first.');
+  return rec;
+}
+
+function cleanEvent_(e) {
+  const title = clean_(e.title, 150);
+  if (!title) throw err_('Event title is required.');
+  const date = validDate_(e.date, 'Event date');
+  const endDate = optDate_(e.endDate, 'End date');
+  if (endDate && endDate < date) throw err_('End date cannot be before the start date.');
+  const allDay = !(e.allDay === false && hhmm_(e.startTime));
+  return {
+    title: title, date: date, endDate: endDate, allDay: allDay,
+    startTime: allDay ? '' : hhmm_(e.startTime), endTime: allDay ? '' : hhmm_(e.endTime),
+    category: clean_(e.category, 40) || 'Personal', repeat: pick_(e.repeat, EVENT_REPEAT, 'None'),
+    alert: Math.max(-1, Math.min(20160, Math.round(num_(e.alert == null ? -1 : e.alert)))),
+    location: clean_(e.location, 300), notes: clean_(e.notes, 2000), color: clean_(e.color, 20)
+  };
+}
+
+function cleanTxn_(t) {
+  const amount = round2_(num_(t.amount));
+  if (amount <= 0) throw err_('Amount must be greater than zero.');
+  const type = pick_(t.type, MONEY_TYPES, 'Expense');
+  const account = clean_(t.account, 60) || 'Cash';
+  const toAccount = type === 'Transfer' ? clean_(t.toAccount, 60) : '';
+  if (type === 'Transfer' && (!toAccount || toAccount === account)) throw err_('Choose a different account to transfer to.');
+  return {
+    date: validDate_(t.date || fmtDate_(new Date()), 'Date'), type: type, amount: amount,
+    category: type === 'Transfer' ? 'Transfer' : (clean_(t.category, 60) || 'Other'),
+    account: account, toAccount: toAccount, party: clean_(t.party, 120), method: clean_(t.method, 40),
+    note: clean_(t.note, 500), tags: clean_(t.tags, 200)
+  };
+}
+
+/* Invoice totals. The website uses the same formula (js/personal.js invTotals). */
+function invoiceTotals_(items, taxMode, discountType, discountValue) {
+  let sub = 0;
+  items.forEach(function (i) { sub += i.q * i.r; });
+  sub = round2_(sub);
+  const dv = Math.max(0, num_(discountValue));
+  const disc = round2_(Math.min(sub, discountType === '%' ? sub * Math.min(dv, 100) / 100 : dv));
+  const ratio = sub ? (sub - disc) / sub : 0;
+  let tax = 0;
+  if (taxMode !== 'None') items.forEach(function (i) { tax += i.q * i.r * ratio * i.t / 100; });
+  tax = round2_(tax);
+  return { subtotal: sub, discount: disc, tax: tax, total: round2_(sub - disc + tax) };
+}
+
+function cleanInvoice_(v) {
+  const clientName = clean_(v.clientName, 150);
+  if (!clientName) throw err_('Client name is required.');
+  const raw = Array.isArray(v.items) ? v.items : parseJson_(v.items, []);
+  const items = raw.slice(0, 100).map(function (i) {
+    return { d: clean_(i.d, 300), h: clean_(i.h, 20), q: round2_(num_(i.q)), u: clean_(i.u, 15), r: round2_(num_(i.r)), t: Math.max(0, Math.min(100, round2_(num_(i.t)))) };
+  }).filter(function (i) { return i.d && i.q > 0; });
+  if (!items.length) throw err_('Add at least one item with a description and quantity.');
+  const taxMode = pick_(v.taxMode, TAX_MODES, 'None');
+  const discountType = v.discountType === '%' ? '%' : 'Rs';
+  const tot = invoiceTotals_(items, taxMode, discountType, v.discountValue);
+  const date = validDate_(v.date || fmtDate_(new Date()), 'Invoice date');
+  const dueDate = optDate_(v.dueDate, 'Due date');
+  if (dueDate && dueDate < date) throw err_('Due date cannot be before the invoice date.');
+  const paid = Math.max(0, round2_(num_(v.paid)));
+  if (paid > tot.total + 0.5) throw err_('Received amount is more than the invoice total.');
+  let status = pick_(v.status, INVOICE_STATUS, 'Unpaid');
+  if (status !== 'Draft' && status !== 'Cancelled') status = paid >= tot.total - 0.005 ? 'Paid' : paid > 0 ? 'Partly paid' : 'Unpaid';
+  const email = clean_(v.clientEmail, 150);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err_('Client email looks invalid.');
+  return Object.assign({
+    number: clean_(v.number, 40), date: date, dueDate: dueDate, status: status,
+    clientName: clientName, clientCompany: clean_(v.clientCompany, 150), clientPhone: cleanPhone_(v.clientPhone),
+    clientEmail: email, clientAddress: clean_(v.clientAddress, 400), clientGstin: clean_(v.clientGstin, 20).toUpperCase(),
+    items: JSON.stringify(items), taxMode: taxMode, discountType: discountType, discountValue: round2_(num_(v.discountValue)),
+    paid: paid, paidDate: paid > 0 ? (optDate_(v.paidDate, 'Paid date') || fmtDate_(new Date())) : '',
+    notes: clean_(v.notes, 1000), terms: clean_(v.terms, 1000)
+  }, tot);
+}
+
+function nextInvoiceNo_(date) {
+  const prof = Object.assign({}, DEFAULT_INV_PROFILE, parseJson_(readPrivate_().INV_PROFILE, {}));
+  const y = String(date || fmtDate_(new Date())).slice(0, 4);
+  const key = 'SEQ_INVNO_' + y;
+  const n = Number(props_().getProperty(key) || 0) + 1;
+  props_().setProperty(key, String(n));
+  return (prof.prefix || 'INV-') + y + '-' + ('00' + n).slice(-3);
+}
+
+/* =====================================================================
+ * HOLIDAYS & FESTIVALS (free Google public calendars, no API key)
+ * ===================================================================== */
+const HOLIDAY_FEEDS = [
+  ['https://calendar.google.com/calendar/ical/en.indian%23holiday%40group.v.calendar.google.com/public/basic.ics', 'india'],
+  ['https://calendar.google.com/calendar/ical/en.hinduism%23holiday%40group.v.calendar.google.com/public/basic.ics', 'hindu']
+];
+
+function holidays_(req) {
+  const year = Math.round(num_(req.year)) || new Date().getFullYear();
+  if (year < 2000 || year > 2100) throw err_('Year is not valid.');
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('HOL_' + year);
+  if (hit) return JSON.parse(hit);
+  const seen = {}, out = [];
+  let complete = true;
+  const resp = UrlFetchApp.fetchAll(HOLIDAY_FEEDS.map(function (f) { return { url: f[0], muteHttpExceptions: true }; }));
+  resp.forEach(function (r, i) {
+    // One retry for a feed that failed, so a passing hiccup does not drop all public holidays.
+    if (r.getResponseCode() !== 200) { try { r = UrlFetchApp.fetch(HOLIDAY_FEEDS[i][0], { muteHttpExceptions: true }); } catch (e) {} }
+    if (r.getResponseCode() !== 200) { complete = false; return; }
+    const text = r.getContentText().replace(/\r?\n[ \t]/g, '');
+    text.split('BEGIN:VEVENT').slice(1).forEach(function (ev) {
+      const d = (ev.match(/DTSTART;VALUE=DATE:(\d{8})/) || [])[1];
+      if (!d || d.slice(0, 4) !== String(year)) return;
+      const name = ((ev.match(/\nSUMMARY:(.*)/) || [])[1] || '').replace(/\\([,;\\])/g, '$1').trim();
+      if (!name) return;
+      const desc = (ev.match(/\nDESCRIPTION:(.*)/) || [])[1] || '';
+      const kind = HOLIDAY_FEEDS[i][1] === 'hindu' ? 'festival' : /Public holiday/i.test(desc) ? 'holiday' : 'observance';
+      const date = d.slice(0, 4) + '-' + d.slice(4, 6) + '-' + d.slice(6, 8);
+      const key = date + '|' + name.toLowerCase().replace(/[^a-z]/g, '');
+      // Public holiday wins; a festival from the Hindu calendar beats a plain observance.
+      if (seen[key]) { if (kind === 'holiday' || (kind === 'festival' && seen[key].kind === 'observance')) seen[key].kind = kind; return; }
+      seen[key] = { date: date, name: name, kind: kind, tentative: /tentative/i.test(desc) };
+      out.push(seen[key]);
+    });
+  });
+  out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  // A partial list is cached only briefly so the next request tries again.
+  if (out.length) cache.put('HOL_' + year, JSON.stringify(out), complete ? 21600 : 600);
+  return out;
 }

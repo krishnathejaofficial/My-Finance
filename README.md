@@ -33,7 +33,29 @@ website is a static site hosted on Vercel.
 - **Languages**: reminders, receipts and payment requests in English, Telugu, Hindi or Tamil, chosen per customer
   (templates can be edited in Settings)
 - **App lock**: 4 or 6-digit PIN, plus fingerprint or face unlock on supported phones. You stay signed in for 30 days
-- **Bin**: deleted customers, payments and capital entries can be restored for 30 days
+- **Bin**: deleted customers, payments, capital entries, notes, events, money entries and invoices can be restored for 30 days
+- **UPI collect** (QR button in the middle of the bottom bar): type any amount and get a UPI QR at once.
+  Show it full screen for the payer to scan, or share it by WhatsApp, SMS or email. Link it to a customer
+  and record the payment in one tap
+- **QR scanner**: camera with flashlight, zoom and photo/screenshot scanning. Checks a UPI QR before you
+  pay (UPI ID format, payee name, fixed amount, your own QR) and warns about unusual links
+- **Calendar**: Indian public holidays and festivals (free Google holiday calendars), loan dues,
+  follow-ups, your events, note reminders and invoice due dates. Events repeat daily, weekly, monthly
+  or yearly. Add anything to the phone calendar (Google Calendar or an .ics file with an alert)
+- **Calculators**: everyday calculator with +GST / -GST, history and memory, plus GST, TDS, simple and
+  compound interest, EMI with schedule, daily/weekly finance true rate, SIP, lumpsum, FD, RD,
+  income tax (new regime), CAGR, profit and discount, percentage, days between dates and live
+  currency rates
+- **Notes** (admin only): text or checklist notes with colours, pins, tags, search, archive, reminders,
+  customer links, formatting (**bold**, lists, headings), draft auto-save and export
+- **My money** (admin only, personal): income, expenses and transfers across your own accounts,
+  income sources, category charts, monthly budgets, regular monthly entries, savings goals, PDF and CSV
+  reports and a hide-amounts switch. Completely separate from the business figures
+- **Invoices** (admin only): freelance invoices with your name and logo (or initials), GST
+  (CGST + SGST or IGST), discounts, amount in words, a UPI QR for the balance, bank details and signature.
+  Share the PDF on WhatsApp, email or SMS, record payments (optionally added to My money as income)
+- **Install as an app**: add to the home screen on Android and iPhone, with shortcuts; or build an
+  Android APK with PWABuilder (steps in **More > Install as mobile app**)
 - **Security**: salted, hashed passwords, forced change of the default password, 12-hour sessions,
   lockout after 6 failed attempts, admin vs staff roles, "logout all devices", activity log
 - **Google Sheet design**: coloured headers, banded rows, Indian ₹ number format, status colours,
@@ -51,6 +73,11 @@ You only need a blank Google Sheet. `setup` creates these tabs with headers and 
 | Capital | Money you invest in / withdraw from the business |
 | Reminders | Follow-up reminders |
 | Settings | Business name, UPI ID, templates and other options |
+| Notes | Your notes and checklists (admin only) |
+| Events | Your calendar events (admin only) |
+| My Money | Personal income, expenses and transfers (admin only) |
+| Invoices | Freelance invoices (admin only) |
+| Private | Personal settings: money setup, invoice profile, logo (admin only) |
 | Bin | Deleted items kept for 30 days (data columns are hidden) |
 | Activity Log | Every change with time and user |
 
@@ -73,7 +100,10 @@ not by typing into the sheet.
    - Click **Deploy** and copy the **Web app URL** (ends with `/exec`).
 
 After you change `Code.gs` later, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**.
-That keeps the same URL.
+That keeps the same URL. Then run **setup** once more so new sheets and columns are added (your data stays).
+
+Version 1.2 adds the `script.external_request` permission (used to read the free holiday calendars).
+Update `appsscript.json` too, and approve the new permission when you run **setup**.
 
 ## 2. Website setup
 
@@ -89,11 +119,17 @@ That keeps the same URL.
 
 ## Daily use
 
-- Tap **+** to create a loan profile, or open a customer and tap **Add payment**.
+- Tap **+ New Loan** on the home screen (or the add icon on Customers) to create a loan profile,
+  or open a customer and tap **Add payment**.
+- Tap the **QR button** in the middle of the bottom bar to collect any amount by UPI.
 - After saving a payment, send the receipt on WhatsApp with one tap.
 - **Reminders** tab: tap Remind to send a WhatsApp reminder, or QR to share a payment QR.
 - **More > Reports**: generate a PDF, then Share / Email / Download.
 - To give staff access, go to **More > Security > Staff access**. Staff can record payments and send reminders.
+  Staff can use UPI collect, the scanner, calculators and the calendar, but never see your notes,
+  personal money or invoices.
+- Set your invoice details once in **More > Invoices > (card icon)**: phone, email, address, GSTIN,
+  bank, UPI and logo.
 
 ## Recovery
 
@@ -105,4 +141,6 @@ That keeps the same URL.
 
 Google Sheets and Apps Script (database, API, email, triggers), Lucide icons, Chart.js,
 jsPDF and AutoTable, qrcode-generator, Google Fonts, WhatsApp click-to-chat (`wa.me`),
-UPI deep links (`upi://pay`), Google Calendar event links, and the Web Share API.
+UPI deep links (`upi://pay`), Google Calendar event links, the Web Share API, Google's public
+India holiday and Hindu festival calendars, jsQR (scanner fallback), the browser's BarcodeDetector,
+and the Frankfurter currency API.
