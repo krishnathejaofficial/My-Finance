@@ -187,7 +187,8 @@
         if (j.code === 'AUTH') { doLogout(true); }
         throw new Error(j.error || 'Request failed');
       }
-      if (j.data && j.data.db) setDb(j.data.db);
+      if (action === 'bootstrap' && j.data && j.data.customers) setDb(j.data);
+      else if (j.data && j.data.db) setDb(j.data.db);
       return j.data;
     } catch (e) {
       if (e instanceof TypeError) throw new Error('Network error. Check your internet connection and backend URL.');
