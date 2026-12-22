@@ -1,0 +1,14 @@
+{
+  "name": "FinTrack - Finance Manager",
+  "short_name": "FinTrack",
+  "description": "Interest and daily finance collection manager",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F5F8",
+  "theme_color": "#0B3B36",
+  "icons": [
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
