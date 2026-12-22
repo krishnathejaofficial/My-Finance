@@ -156,9 +156,12 @@
   const fill = (tpl, v) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? v[k] : m));
 
   /* ---------------- API ---------------- */
+  // When the backend URL is fixed in js/config.js it can never be changed from the app,
+  // so nobody can point this site at a fake backend to capture the password.
+  function configured() { return /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(String(CFG.API_URL || '').trim()); }
   function apiUrl() {
-    const c = String(CFG.API_URL || '').trim();
-    return /^https:\/\/script\.google(usercontent)?\.com\/.+/.test(c) ? c : LS.get('api', '');
+    if (configured()) { LS.del('api'); return String(CFG.API_URL).trim(); }
+    return LS.get('api', '');
   }
 
   let busyCount = 0;
@@ -357,7 +360,7 @@
         <button type="button" class="suf" data-act="eye" data-for="pwd" aria-label="Show password">${ic('eye')}</button></div></div>
         <button class="btn primary block lg" type="submit">${ic('log-in')} Login</button>
         <div class="secure-note">${ic('shield-check')} Encrypted session, auto-lock after failed attempts</div>
-        <div class="center" style="margin-top:14px"><button type="button" class="link-btn" data-act="changeApi">${ic('server')} Change backend URL</button></div>
+        ${configured() ? '' : `<div class="center" style="margin-top:14px"><button type="button" class="link-btn" data-act="changeApi">${ic('server')} Change backend URL</button></div>`}
       </form></div>`);
     $('#loginForm').onsubmit = async e => {
       e.preventDefault();
@@ -1273,7 +1276,7 @@
       <div class="sec-title">App</div>
       <div class="menu">
         <button data-act="theme"><span class="mi c-indigo">${ic(dark ? 'sun' : 'moon')}</span><span>${dark ? 'Light mode' : 'Dark mode'}</span>${ic('chevron-right', 'chev')}</button>
-        ${menuItem('server', 'teal', 'Backend connection', apiUrl().slice(0, 42) + '...', 'data-act="changeApi"')}
+        ${configured() ? '' : menuItem('server', 'teal', 'Backend connection', apiUrl().slice(0, 42) + '...', 'data-act="changeApi"')}
         <button data-act="logout"><span class="mi c-red">${ic('log-out')}</span><span style="color:var(--red)">Logout</span>${ic('chevron-right', 'chev')}</button>
       </div>
       <div class="small muted center" style="margin-top:18px">FinTrack  |  data stored in your Google Sheet</div>`);
@@ -1444,6 +1447,7 @@
     logout: async () => { if (S.token && !S.mustChange && !await confirmBox('Logout?', 'You will need the password to login again.', { ok: 'Logout' })) return; doLogout(false); },
     logoutAll: async () => { if (!await confirmBox('Logout other devices?', 'All other phones and browsers will be signed out.', { danger: true, ok: 'Logout all' })) return; try { await api('logoutAll'); toast('Other devices logged out'); } catch (e) { toast(e.message, 'err'); } },
     changeApi: () => {
+      if (configured()) return;
       sheet(`<h3>Backend connection</h3><p class="sub">Google Apps Script Web App URL</p>
         <div class="fld"><div class="inp"><input id="apiEdit" type="url" value="${esc(apiUrl())}"></div>${CFG.API_URL ? '<small>Set in js/config.js. A value saved here applies only if config.js is empty.</small>' : ''}</div>
         <button class="btn primary block" id="apiOk">${ic('check')} Save</button>`, body => {
