@@ -19,8 +19,69 @@
     db: LS.get('db', null),
     syncedAt: LS.get('syncedAt', 0),
     custFilter: 'All', custQuery: '', custSort: 'recent', remTab: 'overdue',
-    charts: [], cmap: {}, pmap: {}, loading: false, lastPwd: ''
+    charts: [], cmap: {}, pmap: {}, loading: false, lastPwd: '',
+    queue: LS.get('queue', []), flushing: false,
+    locked: false, hiddenAt: 0, pin: ''
   };
+
+  /* ---------------- languages ---------------- */
+  const LANGS = ['English', 'Telugu', 'Hindi', 'Tamil'];
+  const LANG_LABEL = { English: 'English', Telugu: 'తెలుగు', Hindi: 'हिंदी', Tamil: 'தமிழ்' };
+  const LANG_SUFFIX = { English: '', Telugu: '_TE', Hindi: '_HI', Tamil: '_TA' };
+  const DAY_I18N = {
+    Telugu: ['ఆదివారం', 'సోమవారం', 'మంగళవారం', 'బుధవారం', 'గురువారం', 'శుక్రవారం', 'శనివారం'],
+    Hindi: ['रविवार', 'सोमवार', 'मंगलवार', 'बुधवार', 'गुरुवार', 'शुक्रवार', 'शनिवार'],
+    Tamil: ['ஞாயிறு', 'திங்கள்', 'செவ்வாய்', 'புதன்', 'வியாழன்', 'வெள்ளி', 'சனி']
+  };
+
+  // Built-in translated templates (used until edited in Settings).
+  const DEFAULT_TPL = {
+    "TPL_REMINDER_TE": "నమస్కారం {name} గారు,\n{business} నుండి చెల్లింపు రిమైండర్.\n\nచెల్లించవలసిన మొత్తం: {due_amount}\nగడువు తేదీ: {due_date}\nఇప్పటివరకు చెల్లించినది: {paid} / {total}\nమిగిలిన బాకీ: {balance}\n\nUPI ద్వారా చెల్లించండి: {upi}\nఆన్‌లైన్ చెల్లింపు / స్టేట్‌మెంట్: {link}\n\nధన్యవాదాలు.",
+    "TPL_RECEIPT_TE": "నమస్కారం {name} గారు,\nమీ చెల్లింపు అందింది: {amount}\nతేదీ: {date} ({day}) {time}\nవిధానం: {mode}\n\nమొత్తం చెల్లించినది: {paid} / {total}\nమిగిలిన బాకీ: {balance}\n\nధన్యవాదాలు - {business}",
+    "TPL_REQUEST_TE": "నమస్కారం {name} గారు,\nదయచేసి {due_amount} ను {business} కు చెల్లించండి.\nUPI ID: {upi}\nQR స్కాన్ చేయండి లేదా ఈ లింక్ తెరవండి: {link}\n\nఈ చెల్లింపు తర్వాత బాకీ: {balance_after}",
+    "TPL_REMINDER_HI": "नमस्ते {name} जी,\n{business} की ओर से भुगतान अनुस्मारक।\n\nदेय राशि: {due_amount}\nदेय तिथि: {due_date}\nअब तक भुगतान: {total} में से {paid}\nशेष राशि: {balance}\n\nUPI से भुगतान करें: {upi}\nऑनलाइन भुगतान / स्टेटमेंट: {link}\n\nधन्यवाद।",
+    "TPL_RECEIPT_HI": "नमस्ते {name} जी,\nआपका भुगतान प्राप्त हुआ: {amount}\nतिथि: {date} ({day}) {time}\nमाध्यम: {mode}\n\nकुल भुगतान: {total} में से {paid}\nशेष राशि: {balance}\n\nधन्यवाद - {business}",
+    "TPL_REQUEST_HI": "नमस्ते {name} जी,\nकृपया {business} को {due_amount} का भुगतान करें।\nUPI ID: {upi}\nQR स्कैन करें या यह लिंक खोलें: {link}\n\nइस भुगतान के बाद शेष राशि: {balance_after}",
+    "TPL_REMINDER_TA": "வணக்கம் {name},\n{business} சார்பாக கட்டண நினைவூட்டல்.\n\nசெலுத்த வேண்டிய தொகை: {due_amount}\nகடைசி தேதி: {due_date}\nஇதுவரை செலுத்தியது: {paid} / {total}\nமீதமுள்ள தொகை: {balance}\n\nUPI மூலம் செலுத்தவும்: {upi}\nஆன்லைன் கட்டணம் / அறிக்கை: {link}\n\nநன்றி.",
+    "TPL_RECEIPT_TA": "வணக்கம் {name},\nஉங்கள் கட்டணம் பெறப்பட்டது: {amount}\nதேதி: {date} ({day}) {time}\nமுறை: {mode}\n\nமொத்தம் செலுத்தியது: {paid} / {total}\nமீதமுள்ள தொகை: {balance}\n\nநன்றி - {business}",
+    "TPL_REQUEST_TA": "வணக்கம் {name},\nதயவுசெய்து {due_amount} தொகையை {business} நிறுவனத்திற்கு செலுத்தவும்.\nUPI ID: {upi}\nQR ஐ ஸ்கேன் செய்யவும் அல்லது இந்த இணைப்பைத் திறக்கவும்: {link}\n\nஇந்தக் கட்டணத்திற்குப் பிறகு மீதம்: {balance_after}"
+  };
+
+  /* ---------------- SHA-256 (for the device PIN) ---------------- */
+  function sha256(ascii) {
+    function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
+    const maxWord = Math.pow(2, 32); let i, j, result = ''; const words = []; const bitLen = ascii.length * 8;
+    let hash = [], k = []; let primeCounter = 0; const isComposite = {};
+    for (let cand = 2; primeCounter < 64; cand++) {
+      if (!isComposite[cand]) {
+        for (i = 0; i < 313; i += cand) isComposite[i] = cand;
+        hash[primeCounter] = (Math.pow(cand, .5) * maxWord) | 0;
+        k[primeCounter++] = (Math.pow(cand, 1 / 3) * maxWord) | 0;
+      }
+    }
+    hash = hash.slice(0, 8);
+    ascii += '\x80';
+    while (ascii.length % 64 - 56) ascii += '\x00';
+    for (i = 0; i < ascii.length; i++) { j = ascii.charCodeAt(i); if (j >> 8) return ''; words[i >> 2] |= j << ((3 - i) % 4) * 8; }
+    words[words.length] = ((bitLen / maxWord) | 0); words[words.length] = bitLen;
+    for (j = 0; j < words.length;) {
+      const w = words.slice(j, j += 16); const old = hash; hash = hash.slice(0, 8);
+      for (i = 0; i < 64; i++) {
+        const w15 = w[i - 15], w2 = w[i - 2], a = hash[0], e = hash[4];
+        const t1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ ((~e) & hash[6])) + k[i] +
+          (w[i] = (i < 16) ? w[i] : (w[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+        const t2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+        hash = [(t1 + t2) | 0].concat(hash); hash[4] = (hash[4] + t1) | 0;
+      }
+      for (i = 0; i < 8; i++) hash[i] = (hash[i] + old[i]) | 0;
+    }
+    for (i = 0; i < 8; i++) for (j = 3; j + 1; j--) { const b = (hash[i] >> (j * 8)) & 255; result += ((b < 16) ? 0 : '') + b.toString(16); }
+    return result;
+  }
+  const randHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n))).map(b => b.toString(16).padStart(2, '0')).join('');
+  const pinHash = (pin, salt) => { let h = salt + ':' + pin; for (let i = 0; i < 3000; i++) h = sha256(h + salt); return h; };
+  const b64u = buf => btoa(String.fromCharCode.apply(null, new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64u = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
 
   /* ---------------- helpers ---------------- */
   const $ = (s, el) => (el || document).querySelector(s);
@@ -154,6 +215,19 @@
     }, extra || {});
   }
   const fill = (tpl, v) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? v[k] : m));
+  const langOf = c => (LANGS.indexOf(c && c.language) >= 0 ? c.language : 'English');
+  const tpl = (key, lang) => { const k = key + (LANG_SUFFIX[lang] || ''); return set()[k] || DEFAULT_TPL[k] || set()[key] || ''; };
+  const dayIn = (dateStr, lang) => (DAY_I18N[lang] ? DAY_I18N[lang][pd(dateStr).getDay()] : dayName(dateStr));
+  // Builds a message for customer c from template key in the given language.
+  const message = (key, c, lang, extra) => fill(tpl(key, lang), vars(c, extra));
+  // Language switcher used inside message sheets.
+  const langSeg = cur => `<div class="seg wrap lang-seg">${LANGS.map(l => `<button type="button" data-lang="${l}" class="${l === cur ? 'on' : ''}">${LANG_LABEL[l]}</button>`).join('')}</div>`;
+  function bindLang(body, cur, onChange) {
+    $$('.lang-seg button', body).forEach(b => b.onclick = () => {
+      $$('.lang-seg button', body).forEach(x => x.classList.toggle('on', x === b));
+      onChange(b.dataset.lang);
+    });
+  }
 
   /* ---------------- API ---------------- */
   // When the backend URL is fixed in js/config.js it can never be changed from the app,
@@ -177,6 +251,7 @@
     opts = opts || {};
     const url = apiUrl();
     if (!url) throw new Error('Backend URL is not configured.');
+    if (!navigator.onLine) { const er = new Error('You are offline. Connect to the internet and try again.'); er.offline = true; throw er; }
     busy(true, !opts.silent);
     try {
       const res = await fetch(url, {
@@ -194,31 +269,138 @@
       else if (j.data && j.data.db) setDb(j.data.db);
       return j.data;
     } catch (e) {
-      if (e instanceof TypeError) throw new Error('Network error. Check your internet connection and backend URL.');
+      if (e instanceof TypeError) { const er = new Error('No connection to the server. Check your internet.'); er.offline = true; throw er; }
       throw e;
     } finally { busy(false, !opts.silent); }
   }
 
-  function setDb(db) {
-    S.db = db; S.syncedAt = Date.now();
+  // serverDb is exactly what the Google Sheet returned. Payments recorded offline
+  // (S.queue) are layered on top locally until they are synced.
+  function setDb(serverDb, fromCache) {
+    if (!fromCache) { S.syncedAt = Date.now(); LS.set('db', serverDb); LS.set('syncedAt', S.syncedAt); }
+    S.serverDb = serverDb;
+    S.db = JSON.parse(JSON.stringify(serverDb));
+    applyQueue();
+    index();
+    updateBadge(); updateNet();
+  }
+
+  function index() {
     S.cmap = {}; S.pmap = {};
-    db.customers.forEach(c => { S.cmap[c.id] = c; });
-    db.payments.forEach(p => { (S.pmap[p.customerId] = S.pmap[p.customerId] || []).push(p); });
+    S.db.customers.forEach(c => { S.cmap[c.id] = c; });
+    S.db.payments.forEach(p => { (S.pmap[p.customerId] = S.pmap[p.customerId] || []).push(p); });
     Object.values(S.pmap).forEach(l => l.sort((a, b) => (b.date + to24(b.time) + b.recordedAt).localeCompare(a.date + to24(a.time) + a.recordedAt)));
-    LS.set('db', db); LS.set('syncedAt', S.syncedAt);
-    updateBadge();
+  }
+
+  function time12(t) {
+    const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); if (!m) return t || '';
+    let h = +m[1]; const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return pad(h) + ':' + m[2] + ' ' + ap;
+  }
+
+  function computeLoan(c, pays, t) {
+    const total = r2(c.totalPayable);
+    let paid = 0, last = '';
+    pays.forEach(p => { paid += +p.amount || 0; if (p.date > last) last = p.date; });
+    paid = r2(paid);
+    const balance = Math.max(0, r2(total - paid));
+    const sch = schedule(c), n = sch.length || 1;
+    const inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
+    const expBy = k => (k >= n ? total : Math.min(total, k * inst));
+    let overdue = balance > 0 ? Math.max(0, r2(expBy(sch.filter(d => d < t).length) - paid)) : 0;
+    if (overdue < 1) overdue = 0;
+    let paidInst = 0;
+    for (let k = 1; k <= n; k++) { if (paid + 0.005 >= expBy(k)) paidInst = k; else break; }
+    const nextDue = balance > 0 && sch.length ? sch[Math.min(paidInst, sch.length - 1)] : '';
+    const status = total > 0 && balance <= 0 ? 'Completed' : overdue > 0 ? 'Overdue' : nextDue === t ? 'Due Today' : 'Active';
+    return { totalPaid: paid, balance, paidInstallments: paidInst, nextDueDate: nextDue, overdueAmount: overdue, lastPaymentDate: last, status };
+  }
+
+  function applyQueue() {
+    if (!S.queue.length || !S.db) return;
+    const have = new Set(S.db.payments.map(p => p.clientId).filter(Boolean));
+    // drop queue items the server already has (synced from another tab or a retried request)
+    const before = S.queue.length;
+    S.queue = S.queue.filter(q => !have.has(q.clientId));
+    if (S.queue.length !== before) LS.set('queue', S.queue);
+    const touched = new Set();
+    S.queue.forEach(q => {
+      const c = S.db.customers.find(x => x.id === q.payment.customerId);
+      if (!c) return;
+      const p = q.payment;
+      S.db.payments.push({
+        id: 'Pending', clientId: q.clientId, customerId: c.id, customerName: c.name, amount: +p.amount, date: p.date,
+        time: time12(p.time), day: dayName(p.date), mode: p.mode, reference: p.reference || '', note: p.note || '',
+        balanceAfter: 0, recordedBy: S.role, recordedAt: new Date(q.at).toISOString(), pending: true, error: q.error || ''
+      });
+      touched.add(c.id);
+    });
+    const t = today();
+    touched.forEach(id => {
+      const c = S.db.customers.find(x => x.id === id);
+      const list = S.db.payments.filter(p => p.customerId === id)
+        .sort((a, b) => (a.date + to24(a.time) + a.recordedAt).localeCompare(b.date + to24(b.time) + b.recordedAt));
+      let run = c.totalPayable;
+      list.forEach(p => { run = r2(run - p.amount); p.balanceAfter = Math.max(0, run); });
+      Object.assign(c, computeLoan(c, list, t));
+    });
+  }
+
+  function queuePayment(payment) {
+    S.queue.push({ clientId: payment.clientId, payment, at: Date.now(), error: '' });
+    LS.set('queue', S.queue);
+    setDb(S.serverDb || S.db, true);
+  }
+
+  async function flushQueue(manual) {
+    if (S.flushing || !S.queue.length || !S.token || S.mustChange) return;
+    if (!navigator.onLine) { if (manual) toast('Still offline. Payments will sync when internet is back.', 'err'); return; }
+    S.flushing = true; updateNet();
+    let done = 0, failed = 0;
+    try {
+      for (const q of S.queue.slice()) {
+        try {
+          await api('addPayment', { payment: q.payment, allowExcess: true, offline: true }, { silent: true });
+          S.queue = S.queue.filter(x => x.clientId !== q.clientId); done++;
+        } catch (e) {
+          if (e.offline) break;
+          q.error = e.message; failed++;
+        }
+        LS.set('queue', S.queue);
+      }
+    } finally { S.flushing = false; }
+    if (S.serverDb) setDb(S.serverDb, true);
+    if (done) toast(done + ' offline payment' + (done > 1 ? 's' : '') + ' synced');
+    if (failed) toast(failed + ' payment(s) could not sync. See More > Pending sync.', 'err');
+    if (done || failed) rerender();
+  }
+
+  function rerender() {
+    const editing = /^#\/(new|edit|settings)/.test(location.hash) || $('#sheet-root').classList.contains('open') ||
+      (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+    if (!editing) router();
+  }
+
+  function updateNet() {
+    const bar = $('#netbar'); if (!bar) return;
+    const off = !navigator.onLine, n = S.queue.length;
+    bar.hidden = !(off || n) || !S.token || document.body.classList.contains('auth');
+    bar.className = 'netbar ' + (off ? 'off' : 'sync');
+    bar.innerHTML = off
+      ? `${ic('wifi-off')}<span>Offline${n ? '  |  ' + n + ' payment' + (n > 1 ? 's' : '') + ' waiting to sync' : '  |  showing saved data'}</span>`
+      : `${ic('refresh-cw')}<span>${S.flushing ? 'Syncing ' + n + ' payment(s)...' : n + ' payment' + (n > 1 ? 's' : '') + ' waiting to sync'}</span><button data-act="syncNow">Sync now</button>`;
+    icons();
   }
 
   async function refresh(silent) {
     if (S.loading) return;
     S.loading = true;
-    try { await api('bootstrap', {}, { silent: true }); if (!silent) toast('Synced with Google Sheet'); }
+    let ok = false;
+    try { await api('bootstrap', {}, { silent: true }); ok = true; if (!silent) toast('Synced with Google Sheet'); }
     catch (e) { if (!silent) toast(e.message, 'err'); }
     finally { S.loading = false; }
     if (!S.token) return;
-    const editing = /^#\/(new|edit|settings)/.test(location.hash) || $('#sheet-root').classList.contains('open') ||
-      (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
-    if (!silent || !editing) router();
+    if (!silent) router(); else rerender();
+    if (ok && S.queue.length) flushQueue();
   }
 
   /* ---------------- UI primitives ---------------- */
@@ -272,7 +454,7 @@
 
   function setNav(h) {
     const key = (h.match(/^#\/(\w+)/) || [])[1] || 'dashboard';
-    const map = { customer: 'customers', edit: 'customers', settings: 'more', capital: 'more', log: 'more', reports: 'more' };
+    const map = { customer: 'customers', edit: 'customers', settings: 'more', capital: 'more', log: 'more', reports: 'more', bin: 'more', sync: 'more' };
     $$('#bottomnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === (map[key] || key)));
     $('#bottomnav .fab').hidden = !isAdmin();
   }
@@ -299,7 +481,9 @@
     [/^#\/more$/, viewMore],
     [/^#\/settings\/(\w+)$/, viewSettings],
     [/^#\/capital$/, viewCapital],
-    [/^#\/log$/, viewLog]
+    [/^#\/log$/, viewLog],
+    [/^#\/bin$/, viewBin],
+    [/^#\/sync$/, viewSync]
   ];
 
   function router() {
@@ -308,7 +492,9 @@
     if (!apiUrl()) { document.body.classList.add('auth'); viewConnect(); icons(); return; }
     if (!S.token) { document.body.classList.add('auth'); viewLogin(); icons(); return; }
     if (S.mustChange) { document.body.classList.add('auth'); viewForceChange(); icons(); return; }
+    if (S.locked && lockCfg()) { document.body.classList.add('auth'); updateNet(); viewLock(); icons(); return; }
     document.body.classList.remove('auth');
+    updateNet();
     if (!S.db) {
       setTop('Loading...');
       view(`<div class="card">${emptyState('refresh-cw', 'Loading your data', 'Fetching from Google Sheet')}</div>`);
@@ -405,11 +591,66 @@
       <button type="button" class="suf" data-act="eye" data-for="${id}">${ic('eye')}</button></div></div>`;
   }
 
-  async function doLogout(expired) {
+  /* ---------------- device lock (PIN / fingerprint) ---------------- */
+  const lockCfg = () => { const c = LS.get('lock', null); return c && c.hash ? c : null; };
+  const bioSupported = async () => {
+    try { return !!(window.PublicKeyCredential && window.isSecureContext && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); }
+    catch (e) { return false; }
+  };
+
+  async function bioUnlock() {
+    const cfg = lockCfg(); if (!cfg || !cfg.bio) return false;
+    try {
+      await navigator.credentials.get({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname, timeout: 60000, userVerification: 'required',
+        allowCredentials: [{ type: 'public-key', id: unb64u(cfg.bio), transports: ['internal'] }]
+      } });
+      return true;
+    } catch (e) { if (e.name !== 'NotAllowedError') toast('Fingerprint failed: ' + e.message, 'err'); return false; }
+  }
+
+  function unlock() {
+    S.locked = false; S.pin = ''; LS.set('pinFails', 0);
+    router();
+    if (S.queue.length) flushQueue();
+  }
+
+  function viewLock() {
+    const cfg = lockCfg(), s = set();
+    S.pin = '';
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', cfg.bio ? 'bio' : '', '0', 'del'];
+    view(`<div class="auth-wrap"><div class="auth-top" style="text-align:center"><div class="logo" style="margin:0 auto 18px">${ic('lock-keyhole')}</div>
+      <h1 style="font-size:24px">${esc(s.BUSINESS_NAME || 'FinTrack')}</h1><p>Enter your ${cfg.len}-digit PIN</p>
+      <div class="pin-dots" id="pinDots">${'<i></i>'.repeat(cfg.len)}</div></div>
+      <div class="auth-card"><div class="pinpad">${keys.map(k => k === '' ? '<span></span>' :
+        `<button type="button" data-k="${k}" ${k === 'bio' || k === 'del' ? 'class="pk-fn"' : ''}>${k === 'bio' ? ic('fingerprint') : k === 'del' ? ic('delete') : k}</button>`).join('')}</div>
+      <div class="center" style="margin-top:16px"><button class="link-btn" data-act="forgotPin">Forgot PIN? Login with password</button></div></div></div>`);
+    const dots = () => $$('#pinDots i').forEach((d, i) => d.classList.toggle('on', i < S.pin.length));
+    $$('.pinpad button').forEach(b => b.onclick = async () => {
+      const k = b.dataset.k;
+      if (k === 'bio') { if (await bioUnlock()) unlock(); return; }
+      if (k === 'del') { S.pin = S.pin.slice(0, -1); dots(); return; }
+      if (S.pin.length >= cfg.len) return;
+      S.pin += k; dots();
+      if (S.pin.length === cfg.len) {
+        if (pinHash(S.pin, cfg.salt) === cfg.hash) { unlock(); return; }
+        const fails = (LS.get('pinFails', 0) || 0) + 1; LS.set('pinFails', fails);
+        $('#pinDots').classList.add('shake'); setTimeout(() => { const d = $('#pinDots'); if (d) d.classList.remove('shake'); S.pin = ''; dots(); }, 450);
+        if (fails >= 5) { toast('Too many wrong PINs. Please login with your password.', 'err'); LS.set('pinFails', 0); doLogout(true, true); }
+        else toast(`Wrong PIN. ${5 - fails} attempt(s) left.`, 'err');
+      }
+    });
+    if (cfg.bio && cfg.autoBio !== false) setTimeout(async () => { if (S.locked && await bioUnlock()) unlock(); }, 400);
+  }
+
+  function lockNow() { if (lockCfg() && S.token) { S.locked = true; closeSheet(); router(); } }
+
+  async function doLogout(expired, quiet) {
     if (!expired && S.token) { try { await api('logout', {}, { silent: true }); } catch (e) {} }
-    S.token = null; S.role = null; S.mustChange = false; S.db = null; S.cmap = {}; S.pmap = {};
-    ['token', 'role', 'mustChange', 'db', 'syncedAt'].forEach(LS.del);
-    if (expired) toast('Session expired. Please login again.', 'err');
+    if (!expired && S.queue.length && !await confirmBox('Unsynced payments', `${S.queue.length} payment(s) recorded offline have not reached the Google Sheet yet. They stay saved on this phone and will sync after you login again.`, { ok: 'Logout anyway' })) return;
+    S.token = null; S.role = null; S.mustChange = false; S.db = null; S.serverDb = null; S.cmap = {}; S.pmap = {}; S.locked = false;
+    ['token', 'role', 'mustChange', 'db', 'syncedAt', 'lock', 'pinFails'].forEach(LS.del);
+    if (expired && !quiet) toast('Session expired. Please login again.', 'err');
     location.hash = '#/login';
     router();
   }
@@ -459,6 +700,10 @@
         <div><label>${ic('calendar-check')} Today's collection</label><b>${inr(st.todayCol)}</b></div>
         <div><label>${ic('calendar-range')} This month</label><b>${inr(st.monthCol)}</b></div>
       </div>
+      <div class="btn-row" style="margin:-4px 0 4px">
+        <button class="btn sm wa" data-act="summary" data-v="day">${ic('message-circle')} Today's summary</button>
+        <button class="btn sm outline" data-act="summary" data-v="month">${ic('calendar-days')} Monthly summary</button>
+      </div>
 
       <div class="sec-title">Business overview</div>
       <div class="tiles">
@@ -493,6 +738,82 @@
           : emptyState('receipt', 'No payments yet', 'Collections you record will show here')}</div>
     `);
     drawCharts(st);
+  }
+
+  /* ---------------- WhatsApp summaries ---------------- */
+  function summaryText(kind, monthKey) {
+    const s = set(), db = S.db, t = today(), st = calcStats();
+    const biz = s.BUSINESS_NAME || 'FinTrack';
+    const L = [];
+    if (kind === 'day') {
+      const pays = db.payments.filter(p => p.date === t).sort((a, b) => to24(a.time).localeCompare(to24(b.time)));
+      const tot = pays.reduce((a, p) => a + p.amount, 0);
+      const byMode = {}; pays.forEach(p => { byMode[p.mode] = (byMode[p.mode] || 0) + p.amount; });
+      const dueT = db.customers.filter(c => c.status === 'Due Today');
+      const od = db.customers.filter(c => c.status === 'Overdue').sort((a, b) => b.overdueAmount - a.overdueAmount);
+      L.push(`*${biz} - Daily summary*`, `${fd(t)}, ${dayName(t)}`, '');
+      L.push(`*Collected today: ${inr(tot)}* (${pays.length} payment${pays.length === 1 ? '' : 's'})`);
+      if (Object.keys(byMode).length) L.push(Object.keys(byMode).map(m => `${m} ${inr(byMode[m])}`).join('  |  '));
+      pays.slice(0, 25).forEach(p => L.push(`- ${p.customerName}: ${inr(p.amount)} (${p.mode}, ${p.time})${p.pending ? ' [not synced]' : ''}`));
+      if (pays.length > 25) L.push(`...and ${pays.length - 25} more`);
+      L.push('', `*Due today: ${dueT.length}* customer${dueT.length === 1 ? '' : 's'}, ${inr(dueT.reduce((a, c) => a + dueNow(c), 0))}`);
+      dueT.slice(0, 20).forEach(c => L.push(`- ${c.name} (${c.phone}): ${inr(dueNow(c))}`));
+      L.push('', `*Overdue: ${od.length}* customer${od.length === 1 ? '' : 's'}, ${inr(st.overdue)}`);
+      od.slice(0, 20).forEach(c => L.push(`- ${c.name} (${c.phone}): ${inr(c.overdueAmount)}`));
+      if (od.length > 20) L.push(`...and ${od.length - 20} more`);
+      const tomorrow = addDays(t, 1);
+      const dueTm = db.customers.filter(c => c.balance > 0 && c.nextDueDate === tomorrow);
+      if (dueTm.length) L.push('', `*Due tomorrow: ${dueTm.length}*, ${inr(dueTm.reduce((a, c) => a + Math.min(c.installmentAmount, c.balance), 0))}`);
+    } else {
+      const mk = monthKey || t.slice(0, 7);
+      const [y, m] = mk.split('-').map(Number);
+      const label = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1] + ' ' + y;
+      const pays = db.payments.filter(p => p.date.slice(0, 7) === mk);
+      const tot = pays.reduce((a, p) => a + p.amount, 0);
+      const byMode = {}; pays.forEach(p => { byMode[p.mode] = (byMode[p.mode] || 0) + p.amount; });
+      let interest = 0;
+      pays.forEach(p => { const c = S.cmap[p.customerId]; if (c && c.totalPayable) interest += p.amount * c.interest / c.totalPayable; });
+      const newLoans = db.customers.filter(c => (c.startDate || '').slice(0, 7) === mk);
+      const closed = db.customers.filter(c => c.status === 'Completed' && (c.lastPaymentDate || '').slice(0, 7) === mk);
+      const top = {}; pays.forEach(p => { top[p.customerName] = (top[p.customerName] || 0) + p.amount; });
+      const topList = Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      L.push(`*${biz} - Monthly summary*`, label, '');
+      L.push(`*Collected: ${inr(tot)}*`, `${pays.length} payments from ${new Set(pays.map(p => p.customerId)).size} customers`);
+      if (Object.keys(byMode).length) L.push(Object.keys(byMode).map(k => `${k} ${inr(byMode[k])}`).join('  |  '));
+      L.push(`Interest earned (approx.): ${inr(interest)}`, '');
+      L.push(`*New loans: ${newLoans.length}*  |  Given ${inr(newLoans.reduce((a, c) => a + c.principal, 0))}`);
+      L.push(`*Loans closed: ${closed.length}*`, '');
+      if (topList.length) { L.push('*Top payers*'); topList.forEach(([n, v]) => L.push(`- ${n}: ${inr(v)}`)); L.push(''); }
+    }
+    L.push('*Position now*', `To collect: ${inr(st.outstanding)}`, `Overdue: ${inr(st.overdue)} (${st.counts.Overdue})`,
+      `Active loans: ${st.activeCount}  |  Collected: ${st.counts.Completed}`, `Cash in hand: ${inr(st.cashInHand)}`);
+    return L.join('\n');
+  }
+
+  function openSummary(kind) {
+    const s = set(), t = today();
+    const months = []; for (let i = 0; i < 6; i++) months.push(addMonths(t.slice(0, 8) + '01', -i).slice(0, 7));
+    const mName = mk => MON[+mk.slice(5) - 1] + ' ' + mk.slice(0, 4);
+    sheet(`<h3>${kind === 'day' ? "Today's summary" : 'Monthly summary'}</h3><p class="sub">${s.OWNER_PHONE ? 'Sends to your WhatsApp ' + esc(s.OWNER_PHONE) : 'Add your number in Business profile to send it to yourself'}</p>
+      ${kind === 'month' ? `<div class="fld"><div class="inp"><select id="smMonth">${months.map(m => `<option value="${m}">${mName(m)}</option>`).join('')}</select></div></div>` : ''}
+      <textarea class="msg-preview" id="smTxt" style="min-height:260px"></textarea>
+      <div class="btn-grid" style="margin-top:12px">
+        <button class="btn wa" id="smWa">${ic('message-circle')} WhatsApp</button>
+        <button class="btn outline" id="smShare">${ic('share-2')} Share</button>
+        <button class="btn outline" id="smCopy">${ic('copy')} Copy</button>
+        <button class="btn outline" id="smSms">${ic('message-square-text')} SMS</button>
+      </div>`, body => {
+      const fillTxt = () => { $('#smTxt', body).value = summaryText(kind, kind === 'month' ? $('#smMonth', body).value : ''); };
+      fillTxt();
+      if (kind === 'month') $('#smMonth', body).onchange = fillTxt;
+      const txt = () => $('#smTxt', body).value;
+      $('#smWa', body).onclick = () => window.open(waLink(s.OWNER_PHONE || '', txt()), '_blank');
+      $('#smCopy', body).onclick = () => copyText(txt());
+      $('#smSms', body).onclick = () => { location.href = smsLink(s.OWNER_PHONE || '', txt().replace(/\*/g, '')); };
+      $('#smShare', body).onclick = async () => {
+        if (navigator.share) { try { await navigator.share({ text: txt() }); } catch (e) {} } else copyText(txt());
+      };
+    });
   }
 
   function custRow(c) {
@@ -602,12 +923,13 @@
     view(`
       <section class="profile-head">${avatar(c.name, 'lg')}
         <div style="min-width:0"><div class="ph-name">${esc(c.name)}</div>
-        <div class="ph-meta">${ic('phone')}${esc(c.phone)}${c.reminder ? '' : `<span class="tag">${ic('bell-off')}Reminders off</span>`}</div>${pill(c.status)}</div></section>
+        <div class="ph-meta">${ic('phone')}${esc(c.phone)}${langOf(c) !== 'English' ? `<span class="tag">${ic('languages')}${LANG_LABEL[langOf(c)]}</span>` : ''}${c.reminder ? '' : `<span class="tag">${ic('bell-off')}Reminders off</span>`}</div>${pill(c.status)}</div></section>
 
-      <div class="contact-row">
+      <div class="contact-row c5">
         <a class="call" href="tel:${esc(c.phone)}">${ic('phone-call')}Call</a>
         <a class="wa" href="${waLink(c.phone, 'Hello ' + c.name + ',')}" target="_blank" rel="noopener">${ic('message-circle')}WhatsApp</a>
         <a class="sms" href="${smsLink(c.phone, '')}">${ic('message-square-text')}SMS</a>
+        <a class="map ${mapLink(c) ? '' : 'disabled'}" href="${mapLink(c) || '#'}" target="_blank" rel="noopener">${ic('map-pinned')}Map</a>
         <a class="mail ${c.email ? '' : 'disabled'}" href="${c.email ? 'mailto:' + esc(c.email) : '#'}">${ic('mail')}Email</a>
       </div>
 
@@ -670,6 +992,8 @@
         <div><dt>Alternate</dt><dd>${esc(c.altPhone || '-')}</dd></div>
         <div class="full"><dt>Email</dt><dd>${esc(c.email || '-')}</dd></div>
         <div class="full"><dt>Address</dt><dd>${esc(c.address || '-')}</dd></div>
+        <div class="full"><dt>Location</dt><dd>${c.location ? `<a href="${mapLink(c)}" target="_blank" rel="noopener" class="link-btn">${ic('navigation')} Get directions</a> <span class="small muted">${esc(isCoords(c.location) ? c.location : 'Saved map link')}</span>` : '-'}</dd></div>
+        <div><dt>Message language</dt><dd>${LANG_LABEL[langOf(c)]}</dd></div>
         <div><dt>ID proof</dt><dd>${esc(c.idProof || '-')}</dd></div>
         <div><dt>Guarantor</dt><dd>${esc(c.guarantor || '-')}</dd></div>
         ${c.notes ? `<div class="full"><dt>Notes</dt><dd style="font-weight:500;white-space:pre-wrap">${esc(c.notes)}</dd></div>` : ''}
@@ -687,6 +1011,16 @@
     };
   }
 
+  const isCoords = s => /^\s*-?\d{1,2}(\.\d+)?\s*,\s*-?\d{1,3}(\.\d+)?\s*$/.test(String(s || ''));
+  // Google Maps directions link from saved coordinates, a pasted map link, or the address.
+  function mapLink(c) {
+    const loc = String(c.location || '').trim();
+    if (isCoords(loc)) return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(loc.replace(/\s+/g, ''));
+    if (/^https:\/\/(www\.)?(google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(loc)) return loc;
+    if (c.address) return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(c.address);
+    return '';
+  }
+
   function effRate(c) {
     const sch = schedule(c);
     const days = sch.length ? diffDays(c.startDate, sch[sch.length - 1]) : 0;
@@ -702,13 +1036,15 @@
 
   function payItem(p, showName) {
     const m = MODE_IC[p.mode] || MODE_IC.Other;
+    const pid = p.pending ? p.clientId : p.id;
     return `<div class="pay-item"><div class="pi-ic ${m[1]}">${ic(m[0])}</div>
       <div class="pi-main"><b>${inr(p.amount)}</b>${showName ? `<small style="color:var(--text);font-weight:700">${esc(p.customerName)}</small>` : ''}
         <small>${fd(p.date)}  |  ${esc(p.day)}  |  ${esc(p.time)}</small>
-        <small>${esc(p.mode)}${p.reference ? '  |  ' + esc(p.reference) : ''}${p.note ? '  |  ' + esc(p.note) : ''}</small></div>
+        <small>${esc(p.mode)}${p.reference ? '  |  ' + esc(p.reference) : ''}${p.note ? '  |  ' + esc(p.note) : ''}</small>
+        ${p.pending ? `<span class="tag ${p.error ? 'tag-err' : 'tag-warn'}">${ic(p.error ? 'circle-alert' : 'cloud-off')}${p.error ? 'Sync failed' : 'Waiting to sync'}</span>` : ''}</div>
       <div class="pi-side"><small>Balance</small><span>${inr(p.balanceAfter)}</span>
-        <div class="pi-acts"><button class="mini" data-act="receipt" data-id="${esc(p.id)}" aria-label="Send receipt">${ic('send')}</button>
-        ${isAdmin() ? `<button class="mini" data-act="editPay" data-id="${esc(p.id)}" aria-label="Edit">${ic('pencil')}</button><button class="mini danger" data-act="delPay" data-id="${esc(p.id)}" aria-label="Delete">${ic('trash-2')}</button>` : ''}</div></div></div>`;
+        <div class="pi-acts"><button class="mini" data-act="receipt" data-id="${esc(pid)}" aria-label="Send receipt">${ic('send')}</button>
+        ${isAdmin() && !p.pending ? `<button class="mini" data-act="editPay" data-id="${esc(p.id)}" aria-label="Edit">${ic('pencil')}</button><button class="mini danger" data-act="delPay" data-id="${esc(p.id)}" aria-label="Delete">${ic('trash-2')}</button>` : ''}</div></div></div>`;
   }
 
   function fuItem(r) {
@@ -753,7 +1089,7 @@
       installments: 2, startDate: today(), skipSundays: false, reminder: true
     };
     if (!c) d.firstDueDate = autoFirst(d.startDate, d.frequency, d.months);
-    const st = { type: d.loanType || 'Custom', mode: d.interestMode || 'PERCENT', freq: d.frequency || 'Monthly', instAuto: !c, firstAuto: !c, nManual: !!c };
+    const st = { type: d.loanType || 'Custom', mode: d.interestMode || 'PERCENT', freq: d.frequency || 'Monthly', instAuto: !c, firstAuto: !c, nManual: !!c, lang: langOf(d) };
     setTop(c ? 'Edit profile' : 'New loan profile', { back: c ? '#/customer/' + c.id : '#/customers', sub: c ? c.id : 'Create a customer and their loan' });
 
     view(`<form id="cf" class="form" autocomplete="off" novalidate>
@@ -763,6 +1099,13 @@
         ${fld('email', 'Email (optional)', 'email', d.email, { ph: 'For statements & reminders' })}
         <div class="fld"><label for="f_address">Address</label><div class="inp"><textarea id="f_address" rows="2">${esc(d.address || '')}</textarea></div></div>
         <div class="grid2">${fld('idProof', 'ID proof', 'text', d.idProof, { ph: 'Aadhaar / PAN no.' })}${fld('guarantor', 'Guarantor', 'text', d.guarantor)}</div>
+        <div class="fld"><label for="f_location">House / shop location</label>
+          <div class="inp"><span class="pre">${ic('map-pin')}</span><input id="f_location" value="${esc(d.location || '')}" placeholder="Tap the button or paste a Google Maps link"></div>
+          <div class="btn-row" style="margin-top:8px"><button type="button" class="btn sm outline" id="locBtn">${ic('locate-fixed')} Use my current location</button>
+          <a class="btn sm outline" id="locView" target="_blank" rel="noopener" ${d.location ? '' : 'hidden'}>${ic('map')} View</a></div>
+          <small id="locMsg">Stand at the customer's house or shop and tap the button.</small></div>
+        <label class="fl">Message language</label>
+        <div class="seg wrap" id="segLang">${LANGS.map(l => `<button type="button" data-v="${l}">${LANG_LABEL[l]}</button>`).join('')}</div>
       </div>
 
       <div class="form-sec"><div class="sec-t">${ic('hand-coins')} Loan details</div>
@@ -857,6 +1200,34 @@
     F('skipSundays').addEventListener('change', calc);
     vis(); calc();
 
+    // ---- language & location ----
+    setSeg('#segLang', st.lang);
+    $('#segLang').onclick = e => { const b = e.target.closest('button'); if (!b) return; st.lang = b.dataset.v; setSeg('#segLang', st.lang); };
+    const locPreview = () => {
+      const tmp = { location: F('location').value.trim(), address: '' };
+      const u = mapLink(tmp); $('#locView').hidden = !u; if (u) $('#locView').href = u;
+    };
+    F('location').addEventListener('input', locPreview); locPreview();
+    $('#locBtn').onclick = () => {
+      if (!navigator.geolocation) return toast('Location is not supported on this device', 'err');
+      if (!window.isSecureContext) return toast('Location needs the https website (Vercel link)', 'err');
+      $('#locMsg').textContent = 'Getting location... allow location access if asked.';
+      navigator.geolocation.getCurrentPosition(async pos => {
+        const lat = pos.coords.latitude.toFixed(6), lng = pos.coords.longitude.toFixed(6);
+        F('location').value = lat + ',' + lng; locPreview();
+        $('#locMsg').textContent = `Saved location (accuracy about ${Math.round(pos.coords.accuracy)} m).`;
+        if (!F('address').value.trim()) {
+          try {
+            const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&accept-language=en`);
+            const j = await r.json();
+            if (j && j.display_name && !F('address').value.trim()) { F('address').value = j.display_name; $('#locMsg').textContent += ' Address filled from map.'; }
+          } catch (e) { /* address lookup is optional */ }
+        }
+      }, err => {
+        $('#locMsg').textContent = err.code === 1 ? 'Location permission denied. Allow it in browser settings.' : 'Could not get location. Try outdoors or paste a Maps link.';
+      }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    };
+
     $('#cf').onsubmit = async e => {
       e.preventDefault();
       const obj = {
@@ -865,7 +1236,8 @@
         loanType: st.type, principal: +F('principal').value || 0, interestMode: st.mode, rate: +F('rate').value || 0, months: +F('months').value || 0,
         interest: +F('interest').value || 0, frequency: st.freq, installments: +F('installments').value || 1,
         installmentAmount: +F('installmentAmount').value || 0, skipSundays: F('skipSundays').checked,
-        startDate: F('startDate').value, firstDueDate: F('firstDueDate').value, reminder: F('reminder').checked, notes: F('notes').value.trim()
+        startDate: F('startDate').value, firstDueDate: F('firstDueDate').value, reminder: F('reminder').checked, notes: F('notes').value.trim(),
+        location: F('location').value.trim(), language: st.lang
       };
       if (!obj.name) return toast('Enter customer name', 'err');
       if (!/^\+?\d{10,13}$/.test(obj.phone.replace(/[\s-]/g, ''))) return toast('Enter a valid 10-digit mobile number', 'err');
@@ -913,6 +1285,16 @@
       $('#pSave', body).onclick = async () => {
         const payment = { id: pay ? pay.id : undefined, customerId: c.id, amount: +amt.value || 0, date: $('#pDate', body).value, time: $('#pTime', body).value, mode, reference: $('#pRef', body).value.trim(), note: $('#pNote', body).value.trim() };
         if (payment.amount <= 0) return toast('Enter amount', 'err');
+        if (!pay) payment.clientId = 'D' + Date.now().toString(36) + randHex(4);
+        const saveOffline = () => {
+          queuePayment(payment);
+          closeSheet();
+          toast('No internet. Payment saved on this phone and will sync automatically.');
+          router();
+          const np = (S.pmap[c.id] || []).find(x => x.clientId === payment.clientId);
+          if (np) openReceipt(np, true);
+        };
+        if (!pay && !navigator.onLine) return saveOffline();
         try {
           const r = await api(pay ? 'updatePayment' : 'addPayment', { payment });
           closeSheet();
@@ -922,7 +1304,10 @@
             const np = (S.pmap[c.id] || []).find(x => x.id === r.result.id);
             if (np) openReceipt(np, true);
           }
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) {
+          if (!pay && err.offline) return saveOffline();
+          toast(err.message, 'err');
+        }
       };
     });
   }
@@ -930,9 +1315,11 @@
   function openReceipt(p, fresh) {
     const c = S.cmap[p.customerId];
     if (!c) return;
-    const msg = fill(set().TPL_RECEIPT, vars(c, { amount: inr(p.amount), date: fd(p.date), day: p.day, time: p.time, mode: p.mode, balance: inr(p.balanceAfter) }));
-    sheet(`<h3>${fresh ? 'Payment saved' : 'Payment receipt'}</h3><p class="sub">${fresh ? 'Send a receipt to ' + esc(c.name) + '?' : esc(c.name) + '  |  ' + inr(p.amount)}</p>
-      <textarea class="msg-preview" id="rMsg">${esc(msg)}</textarea>
+    const build = lang => message('TPL_RECEIPT', c, lang, { amount: inr(p.amount), date: fd(p.date), day: dayIn(p.date, lang), time: p.time, mode: p.mode, balance: inr(p.balanceAfter) });
+    const lang0 = langOf(c);
+    sheet(`<h3>${fresh ? (p.pending ? 'Saved offline' : 'Payment saved') : 'Payment receipt'}</h3><p class="sub">${fresh ? (p.pending ? 'It will upload to the sheet when you are online. ' : '') + 'Send a receipt to ' + esc(c.name) + '?' : esc(c.name) + '  |  ' + inr(p.amount)}</p>
+      ${langSeg(lang0)}
+      <textarea class="msg-preview" id="rMsg">${esc(build(lang0))}</textarea>
       <div class="btn-grid" style="margin-top:12px">
         <button class="btn wa" id="rWa">${ic('message-circle')} WhatsApp</button>
         <button class="btn outline" id="rSms">${ic('message-square-text')} SMS</button>
@@ -940,6 +1327,7 @@
         <button class="btn outline" data-act="closeSheet">${fresh ? 'Skip' : 'Close'}</button>
       </div>`, body => {
       const t = () => $('#rMsg', body).value;
+      bindLang(body, lang0, l => { $('#rMsg', body).value = build(l); });
       $('#rWa', body).onclick = () => window.open(waLink(c.phone, t()), '_blank');
       $('#rSms', body).onclick = () => { location.href = smsLink(c.phone, t()); };
       $('#rCopy', body).onclick = () => copyText(t());
@@ -948,9 +1336,10 @@
 
   /* ---------------- reminders / QR ---------------- */
   function openRemind(c) {
-    const msg = fill(set().TPL_REMINDER, vars(c));
+    const lang0 = langOf(c);
     sheet(`<h3>Send reminder</h3><p class="sub">${esc(c.name)}  |  due ${inr(dueNow(c) || c.installmentAmount)} on ${fd(c.nextDueDate)}</p>
-      <textarea class="msg-preview" id="mMsg">${esc(msg)}</textarea>
+      ${langSeg(lang0)}
+      <textarea class="msg-preview" id="mMsg">${esc(message('TPL_REMINDER', c, lang0))}</textarea>
       <div class="opt-list" style="margin-top:12px">
         <button class="opt" id="mWa"><span class="oi c-green">${ic('message-circle')}</span><div>WhatsApp message<small>Opens chat with message ready</small></div>${ic('chevron-right', 'chev')}</button>
         <button class="opt" id="mQr"><span class="oi c-indigo">${ic('qr-code')}</span><div>WhatsApp with QR code<small>Share UPI QR image + message</small></div>${ic('chevron-right', 'chev')}</button>
@@ -959,6 +1348,7 @@
         <button class="opt" id="mCopy"><span class="oi c-teal">${ic('copy')}</span><div>Copy message</div>${ic('chevron-right', 'chev')}</button>
       </div>`, body => {
       const t = () => $('#mMsg', body).value;
+      bindLang(body, lang0, l => { $('#mMsg', body).value = message('TPL_REMINDER', c, l); });
       $('#mWa', body).onclick = () => window.open(waLink(c.phone, t()), '_blank');
       $('#mSms', body).onclick = () => { location.href = smsLink(c.phone, t()); };
       $('#mCopy', body).onclick = () => copyText(t());
@@ -1005,6 +1395,7 @@
     sheet(`<h3>Payment QR</h3><p class="sub">${esc(c.name)}  |  UPI ${esc(s.UPI_ID)}</p>
       <div class="fld"><label>Amount to request</label><div class="inp has-pre"><span class="pre">₹</span><input id="qAmt" type="number" inputmode="decimal" value="${amt0}"></div></div>
       <div class="qr-box" id="qBox"></div>
+      ${presetMsg ? '' : `<label class="fl">Message language</label>${langSeg(langOf(c))}`}
       <div class="btn-grid">
         <button class="btn wa" id="qShare">${ic('share-2')} Share QR</button>
         <button class="btn outline" id="qWa">${ic('message-circle')} Text only</button>
@@ -1012,11 +1403,11 @@
         <button class="btn outline" id="qLink">${ic('link')} Copy link</button>
       </div>
       <div class="small muted center" style="margin-top:10px">Share QR sends the image with the message (WhatsApp, email, etc). The link opens the customer's statement with a Pay button.</div>`, body => {
-      let cv;
+      let cv, lang = langOf(c);
+      bindLang(body, lang, l => { lang = l; });
       const msg = () => {
         const a = +$('#qAmt', body).value || 0;
-        const base = presetMsg || fill(s.TPL_REQUEST, vars(c, { due_amount: inr(a), balance_after: inr(Math.max(0, c.balance - a)) }));
-        return base;
+        return presetMsg || message('TPL_REQUEST', c, lang, { due_amount: inr(a), balance_after: inr(Math.max(0, c.balance - a)) });
       };
       const draw = () => {
         const a = +$('#qAmt', body).value || 0;
@@ -1107,7 +1498,7 @@
 
   function remCard(c) {
     const d = dueNow(c);
-    const msg = fill(set().TPL_REMINDER, vars(c));
+    const msg = message('TPL_REMINDER', c, langOf(c));
     return `<div class="rem-item"><div class="rem-top">${avatar(c.name, 'sm')}
       <button class="li-main" style="border:0;background:none;padding:0;text-align:left;color:inherit" data-act="nav" data-to="#/customer/${esc(c.id)}"><b>${esc(c.name)}</b>
       <small>${c.status === 'Overdue' ? `<span style="color:var(--red)">Overdue ${inr(c.overdueAmount)}</span>` : 'Due ' + rel(c.nextDueDate) + ', ' + fds(c.nextDueDate)}  |  bal ${inr(c.balance)}</small></button>
@@ -1264,6 +1655,8 @@
         ${menuItem('file-text', 'indigo', 'Reports', 'PDF, share, email, CSV', 'data-act="nav" data-to="#/reports"')}
         ${isAdmin() ? menuItem('landmark', 'violet', 'Capital ledger', 'Money you put into the business', 'data-act="nav" data-to="#/capital"') : ''}
         ${menuItem('refresh-cw', 'blue', 'Sync now', 'Reload from Google Sheet', 'data-act="refresh"')}
+        ${menuItem(S.queue.length ? 'cloud-off' : 'cloud-check', S.queue.length ? 'amber' : 'green', 'Pending sync', S.queue.length ? S.queue.length + ' offline payment(s) waiting' : 'All payments synced', 'data-act="nav" data-to="#/sync"')}
+        ${isAdmin() ? menuItem('trash-2', 'red', 'Bin', 'Restore deleted items (30 days)', 'data-act="nav" data-to="#/bin"') : ''}
       </div>
       ${isAdmin() ? `<div class="sec-title">Admin settings</div><div class="menu">
         ${menuItem('building-2', 'teal', 'Business profile', 'Name, contact, website URL', 'data-act="nav" data-to="#/settings/business"')}
@@ -1275,6 +1668,7 @@
       </div>` : ''}
       <div class="sec-title">App</div>
       <div class="menu">
+        ${menuItem(lockCfg() ? 'lock-keyhole' : 'lock-open', 'teal', 'App lock', lockCfg() ? 'On  |  PIN' + (lockCfg().bio ? ' + fingerprint' : '') : 'Off  |  set a PIN or fingerprint', 'data-act="nav" data-to="#/settings/applock"')}
         <button data-act="theme"><span class="mi c-indigo">${ic(dark ? 'sun' : 'moon')}</span><span>${dark ? 'Light mode' : 'Dark mode'}</span>${ic('chevron-right', 'chev')}</button>
         ${configured() ? '' : menuItem('server', 'teal', 'Backend connection', apiUrl().slice(0, 42) + '...', 'data-act="changeApi"')}
         <button data-act="logout"><span class="mi c-red">${ic('log-out')}</span><span style="color:var(--red)">Logout</span>${ic('chevron-right', 'chev')}</button>
@@ -1282,11 +1676,105 @@
       <div class="small muted center" style="margin-top:18px">FinTrack  |  data stored in your Google Sheet</div>`);
   }
 
+  async function viewAppLock() {
+    const cfg = lockCfg();
+    const bio = await bioSupported();
+    if (location.hash !== '#/settings/applock') return;
+    setTop('App lock', { back: '#/more', sub: 'Quick unlock on this phone' });
+    if (cfg) {
+      view(`<div class="alert info">${ic('shield-check')}<div><b>App lock is on.</b> PIN (${cfg.len} digits)${cfg.bio ? ' and fingerprint / face' : ''}. You stay signed in for 30 days on this phone.</div></div>
+        <div class="form-sec"><div class="sec-t">${ic('timer')} Lock the app</div>
+          <div class="seg wrap" id="lockAfter">${[[0, 'Immediately'], [1, 'After 1 min'], [5, 'After 5 min'], [15, 'After 15 min']].map(x => `<button type="button" data-v="${x[0]}" class="${(cfg.after || 0) === x[0] ? 'on' : ''}">${x[1]}</button>`).join('')}</div>
+          <small class="muted">when you leave or switch away from the app.</small></div>
+        <div class="form-sec"><div class="sec-t">${ic('fingerprint')} Fingerprint / face unlock</div>
+          ${bio ? `<div class="switch-row"><div><b>Use fingerprint or face</b><small>Uses this phone's screen lock</small></div><label class="switch"><input type="checkbox" id="bioTog" ${cfg.bio ? 'checked' : ''}><span></span></label></div>`
+            : `<div class="small muted">Not available here. It needs a phone with fingerprint or face unlock, opened from the https website (Vercel link).</div>`}</div>
+        <div class="btn-grid"><button class="btn outline" data-act="lockNow">${ic('lock')} Lock now</button><button class="btn danger" id="lockOff">${ic('lock-open')} Turn off</button></div>`);
+      $('#lockAfter').onclick = e => { const b = e.target.closest('button'); if (!b) return; cfg.after = +b.dataset.v; LS.set('lock', cfg); $$('#lockAfter button').forEach(x => x.classList.toggle('on', x === b)); toast('Saved'); };
+      const tog = $('#bioTog');
+      if (tog) tog.onchange = async () => {
+        if (!tog.checked) { delete cfg.bio; LS.set('lock', cfg); toast('Fingerprint unlock off'); return; }
+        try {
+          const cred = await navigator.credentials.create({ publicKey: {
+            challenge: crypto.getRandomValues(new Uint8Array(32)),
+            rp: { name: 'FinTrack', id: location.hostname },
+            user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'fintrack-' + S.role, displayName: (set().BUSINESS_NAME || 'FinTrack') + ' (' + S.role + ')' },
+            pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+            authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+            timeout: 60000, attestation: 'none'
+          } });
+          cfg.bio = b64u(cred.rawId); LS.set('lock', cfg); toast('Fingerprint / face unlock enabled');
+        } catch (e) { tog.checked = false; toast(e.name === 'NotAllowedError' ? 'Cancelled' : e.message, 'err'); }
+      };
+      $('#lockOff').onclick = async () => {
+        if (!await confirmBox('Turn off app lock?', 'You will stay signed in until the session ends.', { ok: 'Turn off' })) return;
+        LS.del('lock'); toast('App lock turned off'); router();
+      };
+      return;
+    }
+    view(`<div class="form-sec"><div class="sec-t">${ic('lock-keyhole')} Set a PIN</div>
+      <p class="small muted" style="margin-top:-6px">Open the app with a PIN${bio ? ' or fingerprint' : ''} instead of typing the password. You stay signed in for 30 days on this phone. 5 wrong PINs log you out.</p>
+      <label class="fl">PIN length</label><div class="seg" id="pinLen"><button type="button" data-v="4" class="on">4 digits</button><button type="button" data-v="6">6 digits</button></div>
+      <div class="fld"><label>New PIN</label><div class="inp"><input id="pin1" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></div></div>
+      <div class="fld"><label>Confirm PIN</label><div class="inp"><input id="pin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></div></div>
+      ${pwdField('pinPwd', 'Your login password (one time)')}</div>
+      <button class="btn primary block lg" id="pinSave">${ic('shield-check')} Turn on app lock</button>`);
+    let len = 4;
+    $('#pinLen').onclick = e => { const b = e.target.closest('button'); if (!b) return; len = +b.dataset.v; $$('#pinLen button').forEach(x => x.classList.toggle('on', x === b)); $('#pin1').maxLength = len; $('#pin2').maxLength = len; };
+    $('#pinSave').onclick = async () => {
+      const a = $('#pin1').value, b = $('#pin2').value;
+      if (!new RegExp('^\\d{' + len + '}$').test(a)) return toast(`PIN must be ${len} digits`, 'err');
+      if (a !== b) return toast('PINs do not match', 'err');
+      if (/^(\d)\1+$/.test(a) || '0123456789'.includes(a) || '9876543210'.includes(a)) return toast('PIN is too easy to guess', 'err');
+      try {
+        await api('rememberDevice', { password: $('#pinPwd').value });
+        const salt = randHex(16);
+        LS.set('lock', { len, salt, hash: pinHash(a, salt), after: 1 });
+        toast('App lock is on');
+        viewAppLock(); icons();
+      } catch (e) { toast(e.message, 'err'); }
+    };
+  }
+
+  async function viewBin() {
+    if (!isAdmin()) { location.hash = '#/more'; return; }
+    setTop('Bin', { back: '#/more', sub: 'Deleted items are kept for 30 days' });
+    view(`<div class="card">${emptyState('trash-2', 'Loading...', '')}</div>`); icons();
+    try {
+      const items = await api('getBin', {}, { silent: true });
+      if (location.hash !== '#/bin') return;
+      const icon = { Customer: ['user-x', 'c-red'], Payment: ['receipt', 'c-amber'], Capital: ['landmark', 'c-blue'] };
+      view(`<div class="alert info">${ic('info')}<div>Restore anything deleted by mistake within 30 days. After that it is removed permanently.</div></div>
+        ${items.length ? items.map(b => `<div class="rem-item"><div class="rem-top"><div class="pi-ic ${(icon[b.type] || icon.Payment)[1]}">${ic((icon[b.type] || icon.Payment)[0])}</div>
+          <div class="li-main"><b>${esc(b.name)}</b><small style="white-space:normal">${esc(b.type)} ${esc(b.refId)}  |  ${esc(b.summary)}</small>
+          <small>Deleted ${fdt(b.deletedAt)} by ${esc(b.deletedBy)}  |  <span style="color:${b.daysLeft <= 3 ? 'var(--red)' : 'inherit'}">${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left</span></small></div></div>
+          <div class="btn-grid" style="margin-top:12px"><button class="btn sm primary" data-act="binRestore" data-id="${esc(b.id)}">${ic('undo-2')} Restore</button>
+          <button class="btn sm danger" data-act="binPurge" data-id="${esc(b.id)}">${ic('trash-2')} Delete forever</button></div></div>`).join('')
+          : `<div class="card">${emptyState('trash-2', 'Bin is empty', 'Deleted customers, payments and capital entries appear here')}</div>`}`);
+      icons();
+    } catch (e) { toast(e.message, 'err'); }
+  }
+
+  function viewSync() {
+    setTop('Pending sync', { back: '#/more', sub: S.queue.length + ' payment(s) on this phone' });
+    view(`<div class="alert ${navigator.onLine ? 'info' : 'warn'}">${ic(navigator.onLine ? 'wifi' : 'wifi-off')}<div>${navigator.onLine ? 'You are online. Payments sync automatically.' : 'You are offline. Payments will sync when internet is back.'}</div></div>
+      ${S.queue.length ? `<div class="card">${S.queue.map(q => {
+        const c = S.cmap[q.payment.customerId];
+        return `<div class="pay-item"><div class="pi-ic ${q.error ? 'c-red' : 'c-amber'}">${ic(q.error ? 'circle-alert' : 'cloud-off')}</div>
+          <div class="pi-main"><b>${inr(q.payment.amount)}</b><small style="color:var(--text);font-weight:700">${esc(c ? c.name : q.payment.customerId)}</small>
+          <small>${fd(q.payment.date)}  |  ${esc(time12(q.payment.time))}  |  ${esc(q.payment.mode)}</small>${q.error ? `<small style="color:var(--red);white-space:normal">${esc(q.error)}</small>` : ''}</div>
+          <div class="pi-side"><div class="pi-acts"><button class="mini danger" data-act="qDiscard" data-id="${esc(q.clientId)}" aria-label="Discard">${ic('trash-2')}</button></div></div></div>`;
+      }).join('')}</div>
+      <button class="btn primary block lg" data-act="syncNow">${ic('refresh-cw')} Sync now</button>`
+        : `<div class="card">${emptyState('cloud-check', 'Everything is synced', 'Payments saved offline will appear here until they upload')}</div>`}`);
+  }
+
   function viewSettings(section) {
+    if (section === 'applock') { viewAppLock(); return; }
     if (!isAdmin()) { location.hash = '#/more'; return; }
     const s = set();
     const sf = (k, label, type, o) => fld('s_' + k, label, type || 'text', s[k], o).replace(`id="f_s_${k}"`, `id="s_${k}"`).replace(`for="f_s_${k}"`, `for="s_${k}"`);
-    const ta = (k, label, rows) => `<div class="fld"><label>${esc(label)}</label><div class="inp"><textarea id="s_${k}" rows="${rows || 7}">${esc(s[k] || '')}</textarea></div></div>`;
+    const ta = (k, label, rows) => `<div class="fld"><label>${esc(label)}</label><div class="inp"><textarea id="s_${k}" rows="${rows || 7}">${esc(s[k] || DEFAULT_TPL[k] || '')}</textarea></div></div>`;
     const yn = (k, label, sub) => `<div class="switch-row" style="margin-bottom:14px"><div><b>${esc(label)}</b><small>${esc(sub)}</small></div><label class="switch"><input type="checkbox" id="s_${k}" ${/^yes$/i.test(s[k]) ? 'checked' : ''}><span></span></label></div>`;
     const save = (keys, needPwd) => async () => {
       const settings = {};
@@ -1325,11 +1813,17 @@
         ${yn('DAILY_DIGEST', 'Daily summary email', 'At 8 AM: overdue, due today and upcoming')}
         ${sf('DIGEST_EMAIL', 'Summary email address', 'email', { ph: 'Blank = your Google account' })}
         ${yn('EMAIL_CUSTOMERS', 'Auto email customers', 'Daily reminder to customers who have an email')}</div>
-        <div class="form-sec"><div class="sec-t">${ic('message-square-text')} Message templates</div>
-        ${ta('TPL_REMINDER', 'Reminder message')}${ta('TPL_REQUEST', 'Payment request (with QR)', 6)}${ta('TPL_RECEIPT', 'Payment receipt')}
+        <div class="form-sec"><div class="sec-t">${ic('languages')} Message templates</div>
+        <p class="small muted" style="margin-top:-6px">Each customer gets messages in the language chosen on their profile.</p>
+        ${langSeg('English')}
+        ${LANGS.map(l => `<div class="tpl-group" data-lang="${l}" ${l === 'English' ? '' : 'hidden'}>
+          ${ta('TPL_REMINDER' + LANG_SUFFIX[l], 'Reminder message (' + l + ')')}${ta('TPL_REQUEST' + LANG_SUFFIX[l], 'Payment request with QR (' + l + ')', 6)}${ta('TPL_RECEIPT' + LANG_SUFFIX[l], 'Payment receipt (' + l + ')')}</div>`).join('')}
         <div class="ph-help">Placeholders: <code>{name}</code> <code>{business}</code> <code>{due_amount}</code> <code>{due_date}</code> <code>{installment}</code> <code>{paid}</code> <code>{total}</code> <code>{balance}</code> <code>{overdue}</code> <code>{upi}</code> <code>{link}</code> <code>{phone}</code>. Receipt also: <code>{amount}</code> <code>{date}</code> <code>{day}</code> <code>{time}</code> <code>{mode}</code></div></div>
         <button class="btn primary block lg" id="sv">${ic('check')} Save</button>`);
-      $('#sv').onclick = save(['REMINDER_DAYS', 'DAILY_DIGEST', 'DIGEST_EMAIL', 'EMAIL_CUSTOMERS', 'TPL_REMINDER', 'TPL_REQUEST', 'TPL_RECEIPT']);
+      bindLang($('#view'), 'English', l => $$('.tpl-group').forEach(g => { g.hidden = g.dataset.lang !== l; }));
+      const tplKeys = [];
+      LANGS.forEach(l => ['TPL_REMINDER', 'TPL_REQUEST', 'TPL_RECEIPT'].forEach(k => tplKeys.push(k + LANG_SUFFIX[l])));
+      $('#sv').onclick = save(['REMINDER_DAYS', 'DAILY_DIGEST', 'DIGEST_EMAIL', 'EMAIL_CUSTOMERS'].concat(tplKeys));
     } else if (section === 'security') {
       setTop('Security', { back: '#/more' });
       view(`<form class="form-sec" id="pwForm"><div class="sec-t">${ic('key-round')} Change admin password</div>
@@ -1418,18 +1912,34 @@
     remind: el => { const c = S.cmap[el.dataset.id]; if (c) openRemind(c); },
     qr: el => { const c = S.cmap[el.dataset.id]; if (c) openQr(c); },
     stmt: el => runReport('statement', { id: el.dataset.id }),
-    receipt: el => { const p = S.db.payments.find(x => x.id === el.dataset.id); if (p) openReceipt(p); },
+    receipt: el => { const p = S.db.payments.find(x => (x.pending ? x.clientId : x.id) === el.dataset.id); if (p) openReceipt(p); },
+    summary: el => openSummary(el.dataset.v),
+    syncNow: () => flushQueue(true),
+    qDiscard: async el => {
+      const q = S.queue.find(x => x.clientId === el.dataset.id); if (!q) return;
+      if (!await confirmBox('Discard this payment?', `${inr(q.payment.amount)} was recorded offline and has not reached the Google Sheet. Discarding removes it from this phone.`, { danger: true, ok: 'Discard' })) return;
+      S.queue = S.queue.filter(x => x.clientId !== q.clientId); LS.set('queue', S.queue);
+      setDb(S.serverDb || S.db, true); router();
+    },
+    binRestore: async el => { try { const r = await api('restoreBin', { id: el.dataset.id }); toast(r.result.type + ' restored'); viewBin(); } catch (e) { toast(e.message, 'err'); } },
+    binPurge: async el => {
+      if (!await confirmBox('Delete forever?', 'This item will be permanently removed and cannot be restored.', { danger: true, ok: 'Delete forever' })) return;
+      try { await api('purgeBin', { id: el.dataset.id }); toast('Deleted permanently'); viewBin(); } catch (e) { toast(e.message, 'err'); }
+    },
+    lockNow: () => lockNow(),
+    forgotPin: () => doLogout(true, true),
     editPay: el => { const p = S.db.payments.find(x => x.id === el.dataset.id); if (p) openPaySheet(S.cmap[p.customerId], p); },
     delPay: async el => {
       const p = S.db.payments.find(x => x.id === el.dataset.id); if (!p) return;
-      if (!await confirmBox('Delete payment?', `${inr(p.amount)} on ${fd(p.date)} will be removed and the balance will increase.`, { danger: true, ok: 'Delete' })) return;
-      try { await api('deletePayment', { id: p.id }); toast('Payment deleted'); router(); } catch (e) { toast(e.message, 'err'); }
+      if (!await confirmBox('Delete payment?', `${inr(p.amount)} on ${fd(p.date)} moves to the Bin and the balance will increase. You can restore it within 30 days.`, { danger: true, ok: 'Move to Bin' })) return;
+      try { await api('deletePayment', { id: p.id }); toast('Payment moved to Bin'); router(); } catch (e) { toast(e.message, 'err'); }
     },
     delCust: async el => {
       const c = S.cmap[el.dataset.id]; if (!c) return;
       const n = (S.pmap[c.id] || []).length;
-      if (!await confirmBox('Delete ' + c.name + '?', `This permanently removes the profile and ${n} payment record(s). This cannot be undone.`, { danger: true, ok: 'Delete forever', requireText: 'DELETE' })) return;
-      try { await api('deleteCustomer', { id: c.id, confirm: 'DELETE' }); toast('Customer deleted'); location.hash = '#/customers'; } catch (e) { toast(e.message, 'err'); }
+      if (S.queue.some(q => q.payment.customerId === c.id)) return toast('This customer has offline payments waiting to sync. Sync first.', 'err');
+      if (!await confirmBox('Delete ' + c.name + '?', `The profile and ${n} payment record(s) move to the Bin. You can restore them within 30 days from More > Bin.`, { danger: true, ok: 'Move to Bin' })) return;
+      try { await api('deleteCustomer', { id: c.id, confirm: 'DELETE' }); toast('Moved to Bin'); location.hash = '#/customers'; } catch (e) { toast(e.message, 'err'); }
     },
     addFollow: el => { const c = S.cmap[el.dataset.id]; if (c) openFollowSheet(c); },
     fuToggle: async el => {
@@ -1461,7 +1971,7 @@
     recalc: async () => { try { await api('recalc'); toast('All balances recalculated'); router(); } catch (e) { toast(e.message, 'err'); } },
     capAdd: el => openCapSheet(null, el.dataset.v),
     capEdit: el => openCapSheet(S.db.capital.find(k => k.id === el.dataset.id)),
-    capDel: async el => { if (!await confirmBox('Delete entry?', 'This capital entry will be removed.', { danger: true, ok: 'Delete' })) return; try { await api('deleteCapital', { id: el.dataset.id }); router(); } catch (e) { toast(e.message, 'err'); } }
+    capDel: async el => { if (!await confirmBox('Delete entry?', 'This capital entry moves to the Bin. You can restore it within 30 days.', { danger: true, ok: 'Move to Bin' })) return; try { await api('deleteCapital', { id: el.dataset.id }); router(); } catch (e) { toast(e.message, 'err'); } }
   };
 
   document.addEventListener('click', e => {
@@ -1477,11 +1987,22 @@
   window.addEventListener('hashchange', () => { router(); window.scrollTo(0, 0); });
   window.addEventListener('scroll', () => $('#topbar').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && S.token && !S.mustChange && Date.now() - S.syncedAt > 120000) refresh(true);
+    if (document.visibilityState === 'hidden') { S.hiddenAt = Date.now(); return; }
+    const cfg = lockCfg();
+    if (cfg && S.token && !S.locked && S.hiddenAt && Date.now() - S.hiddenAt >= (cfg.after || 0) * 60000) { lockNow(); return; }
+    if (S.token && !S.mustChange && !S.locked && Date.now() - S.syncedAt > 120000) refresh(true);
+    else if (S.queue.length && !S.locked) flushQueue();
   });
+  window.addEventListener('online', () => { updateNet(); if (!S.locked) { flushQueue(); refresh(true); } });
+  window.addEventListener('offline', () => updateNet());
   window.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
-  if (S.db) setDb(S.db);
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+
+  if (S.db) setDb(S.db, true);
+  if (S.token && lockCfg()) S.locked = true;
   router();
-  if (S.token && !S.mustChange && S.db) refresh(true);
+  if (S.token && !S.mustChange && S.db && !S.locked) refresh(true);
 })();

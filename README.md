@@ -26,6 +26,14 @@ website is a static site hosted on Vercel.
 - **Reports (PDF)**: portfolio, collections by date range, overdue, field due list, customer
   statement, capital ledger. Share them through WhatsApp, email (with the PDF attached), SMS, or
   download them. CSV export too.
+- **WhatsApp summaries**: one tap sends today's collections and dues, or a monthly summary, to your WhatsApp
+- **Works offline**: the app opens without internet. Payments recorded offline are kept on the phone and
+  sync automatically when you are back online, with no duplicates.
+- **Customer location**: save the house or shop location (GPS or a Google Maps link) and tap Map for directions
+- **Languages**: reminders, receipts and payment requests in English, Telugu, Hindi or Tamil, chosen per customer
+  (templates can be edited in Settings)
+- **App lock**: 4 or 6-digit PIN, plus fingerprint or face unlock on supported phones. You stay signed in for 30 days
+- **Bin**: deleted customers, payments and capital entries can be restored for 30 days
 - **Security**: salted, hashed passwords, forced change of the default password, 12-hour sessions,
   lockout after 6 failed attempts, admin vs staff roles, "logout all devices", activity log
 - **Google Sheet design**: coloured headers, banded rows, Indian ₹ number format, status colours,
@@ -43,6 +51,7 @@ You only need a blank Google Sheet. `setup` creates these tabs with headers and 
 | Capital | Money you invest in / withdraw from the business |
 | Reminders | Follow-up reminders |
 | Settings | Business name, UPI ID, templates and other options |
+| Bin | Deleted items kept for 30 days (data columns are hidden) |
 | Activity Log | Every change with time and user |
 
 Do not rename the tabs or reorder the columns. Add new customers and payments through the app,

@@ -17,18 +17,22 @@
  * ===================================================================== */
 
 const APP_NAME = 'FinTrack';
-const APP_VERSION = '1.0.0';
-const SETUP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
+const SETUP_VERSION = '1.1.0';
 const DEFAULT_PASSWORD = 'admin@123';
 const SESSION_HOURS = 12;
+const REMEMBER_DAYS = 30;
+const BIN_DAYS = 30;
 const MAX_FAILS = 6;
 const LOCK_MINUTES = 15;
 const HASH_ROUNDS = 400;
 
 const SH = {
   C: 'Customers', P: 'Payments', K: 'Capital', R: 'Reminders',
-  S: 'Settings', D: 'Dashboard', L: 'Activity Log'
+  S: 'Settings', D: 'Dashboard', L: 'Activity Log', B: 'Bin'
 };
+const LANGS = ['English', 'Telugu', 'Hindi', 'Tamil'];
+const LANG_SUFFIX = { English: '', Telugu: '_TE', Hindi: '_HI', Tamil: '_TA' };
 
 const COLORS = {
   header: '#0F5C4D', headerText: '#FFFFFF', band: '#F0F7F5', title: '#0B3D35',
@@ -39,7 +43,7 @@ const COLORS = {
 
 const TAB_COLORS = {
   Dashboard: '#0F5C4D', Customers: '#1967D2', Payments: '#137333', Capital: '#7B1FA2',
-  Reminders: '#E37400', Settings: '#5F6368', 'Activity Log': '#9AA0A6'
+  Reminders: '#E37400', Settings: '#5F6368', 'Activity Log': '#9AA0A6', Bin: '#B3261E'
 };
 
 const MONEY_FMT = '[>=10000000]"₹"##\\,##\\,##\\,##0;[>=100000]"₹"##\\,##\\,##0;"₹"##,##0';
@@ -82,7 +86,9 @@ const SCHEMA = {
     ['shareKey', 'Share Key', 'text', 110],
     ['notes', 'Notes', 'text', 220],
     ['createdAt', 'Created At', 'datetime', 145],
-    ['updatedAt', 'Updated At', 'datetime', 145]
+    ['updatedAt', 'Updated At', 'datetime', 145],
+    ['location', 'Location', 'text', 200],
+    ['language', 'Language', 'text', 90]
   ],
   Payments: [
     ['id', 'Payment ID', 'text', 100],
@@ -97,7 +103,8 @@ const SCHEMA = {
     ['note', 'Note', 'text', 200],
     ['balanceAfter', 'Balance After', 'money', 115],
     ['recordedBy', 'Recorded By', 'text', 95],
-    ['recordedAt', 'Recorded At', 'datetime', 145]
+    ['recordedAt', 'Recorded At', 'datetime', 145],
+    ['clientId', 'Device Ref', 'text', 130]
   ],
   Capital: [
     ['id', 'Entry ID', 'text', 95],
@@ -115,6 +122,17 @@ const SCHEMA = {
     ['note', 'Note', 'text', 280],
     ['status', 'Status', 'text', 90],
     ['createdAt', 'Created At', 'datetime', 145]
+  ],
+  Bin: [
+    ['id', 'Bin ID', 'text', 95],
+    ['type', 'Type', 'text', 95],
+    ['refId', 'Record ID', 'text', 100],
+    ['name', 'Name', 'text', 170],
+    ['summary', 'Summary', 'text', 300],
+    ['deletedAt', 'Deleted At', 'datetime', 150],
+    ['deletedBy', 'Deleted By', 'text', 90],
+    ['data1', 'Data 1', 'text', 60], ['data2', 'Data 2', 'text', 60], ['data3', 'Data 3', 'text', 60],
+    ['data4', 'Data 4', 'text', 60], ['data5', 'Data 5', 'text', 60], ['data6', 'Data 6', 'text', 60]
   ],
   'Activity Log': [
     ['ts', 'Timestamp', 'datetime', 150],
@@ -149,7 +167,40 @@ const DEFAULT_SETTINGS = [
     'Payment receipt message'],
   ['TPL_REQUEST',
     'Dear {name},\nPlease pay {due_amount} to {business}.\nUPI ID: {upi}\nScan the QR or open: {link}\n\nBalance after this payment: {balance_after}',
-    'Payment request message sent with the QR code']
+    'Payment request message sent with the QR code'],
+
+  // ---- Telugu ----
+  ['TPL_REMINDER_TE',
+    'నమస్కారం {name} గారు,\n{business} నుండి చెల్లింపు రిమైండర్.\n\nచెల్లించవలసిన మొత్తం: {due_amount}\nగడువు తేదీ: {due_date}\nఇప్పటివరకు చెల్లించినది: {paid} / {total}\nమిగిలిన బాకీ: {balance}\n\nUPI ద్వారా చెల్లించండి: {upi}\nఆన్‌లైన్ చెల్లింపు / స్టేట్‌మెంట్: {link}\n\nధన్యవాదాలు.',
+    'Reminder message (Telugu)'],
+  ['TPL_RECEIPT_TE',
+    'నమస్కారం {name} గారు,\nమీ చెల్లింపు అందింది: {amount}\nతేదీ: {date} ({day}) {time}\nవిధానం: {mode}\n\nమొత్తం చెల్లించినది: {paid} / {total}\nమిగిలిన బాకీ: {balance}\n\nధన్యవాదాలు - {business}',
+    'Payment receipt (Telugu)'],
+  ['TPL_REQUEST_TE',
+    'నమస్కారం {name} గారు,\nదయచేసి {due_amount} ను {business} కు చెల్లించండి.\nUPI ID: {upi}\nQR స్కాన్ చేయండి లేదా ఈ లింక్ తెరవండి: {link}\n\nఈ చెల్లింపు తర్వాత బాకీ: {balance_after}',
+    'Payment request (Telugu)'],
+
+  // ---- Hindi ----
+  ['TPL_REMINDER_HI',
+    'नमस्ते {name} जी,\n{business} की ओर से भुगतान अनुस्मारक।\n\nदेय राशि: {due_amount}\nदेय तिथि: {due_date}\nअब तक भुगतान: {total} में से {paid}\nशेष राशि: {balance}\n\nUPI से भुगतान करें: {upi}\nऑनलाइन भुगतान / स्टेटमेंट: {link}\n\nधन्यवाद।',
+    'Reminder message (Hindi)'],
+  ['TPL_RECEIPT_HI',
+    'नमस्ते {name} जी,\nआपका भुगतान प्राप्त हुआ: {amount}\nतिथि: {date} ({day}) {time}\nमाध्यम: {mode}\n\nकुल भुगतान: {total} में से {paid}\nशेष राशि: {balance}\n\nधन्यवाद - {business}',
+    'Payment receipt (Hindi)'],
+  ['TPL_REQUEST_HI',
+    'नमस्ते {name} जी,\nकृपया {business} को {due_amount} का भुगतान करें।\nUPI ID: {upi}\nQR स्कैन करें या यह लिंक खोलें: {link}\n\nइस भुगतान के बाद शेष राशि: {balance_after}',
+    'Payment request (Hindi)'],
+
+  // ---- Tamil ----
+  ['TPL_REMINDER_TA',
+    'வணக்கம் {name},\n{business} சார்பாக கட்டண நினைவூட்டல்.\n\nசெலுத்த வேண்டிய தொகை: {due_amount}\nகடைசி தேதி: {due_date}\nஇதுவரை செலுத்தியது: {paid} / {total}\nமீதமுள்ள தொகை: {balance}\n\nUPI மூலம் செலுத்தவும்: {upi}\nஆன்லைன் கட்டணம் / அறிக்கை: {link}\n\nநன்றி.',
+    'Reminder message (Tamil)'],
+  ['TPL_RECEIPT_TA',
+    'வணக்கம் {name},\nஉங்கள் கட்டணம் பெறப்பட்டது: {amount}\nதேதி: {date} ({day}) {time}\nமுறை: {mode}\n\nமொத்தம் செலுத்தியது: {paid} / {total}\nமீதமுள்ள தொகை: {balance}\n\nநன்றி - {business}',
+    'Payment receipt (Tamil)'],
+  ['TPL_REQUEST_TA',
+    'வணக்கம் {name},\nதயவுசெய்து {due_amount} தொகையை {business} நிறுவனத்திற்கு செலுத்தவும்.\nUPI ID: {upi}\nQR ஐ ஸ்கேன் செய்யவும் அல்லது இந்த இணைப்பைத் திறக்கவும்: {link}\n\nஇந்தக் கட்டணத்திற்குப் பிறகு மீதம்: {balance_after}',
+    'Payment request (Tamil)']
 ];
 
 /* =====================================================================
@@ -210,7 +261,11 @@ const ACTIONS = {
   changePassword:   { role: 'admin', fn: changePassword_ },
   setStaffPassword: { role: 'admin', fn: setStaffPassword_ },
   logoutAll:        { role: 'admin', fn: logoutAll_ },
-  getLog:           { role: 'admin', fn: getLog_ }
+  getLog:           { role: 'admin', fn: getLog_ },
+  rememberDevice:   { role: 'staff', fn: rememberDevice_ },
+  getBin:           { role: 'admin', fn: getBin_ },
+  restoreBin:       { role: 'admin', fn: restoreBin_, write: true },
+  purgeBin:         { role: 'admin', fn: purgeBin_, write: true }
 };
 
 function route_(req) {
@@ -304,12 +359,12 @@ function setupSheets_() {
   try { ss.setSpreadsheetTimeZone(tz_()); } catch (e) {}
   try { ss.setSpreadsheetLocale('en_IN'); } catch (e) {}
 
-  [SH.C, SH.P, SH.K, SH.R, SH.L].forEach(function (n) { formatTable_(ss, n); });
+  [SH.C, SH.P, SH.K, SH.R, SH.B, SH.L].forEach(function (n) { formatTable_(ss, n); });
   setupSettings_(ss);
   setupDashboard_(ss);
 
   try {
-    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.S, SH.L].forEach(function (n, i) {
+    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.S, SH.B, SH.L].forEach(function (n, i) {
       const s = ss.getSheetByName(n);
       if (s) { ss.setActiveSheet(s); ss.moveActiveSheet(i + 1); }
     });
@@ -385,6 +440,13 @@ function formatTable_(ss, name) {
     const rs = sh.getRange(2, colIdx_(SH.R, 'status'), rows - 1, 1);
     rules.push(cf_(rs, 'Pending', COLORS.amber, COLORS.amberText));
     rules.push(cf_(rs, 'Done', COLORS.grey, '#5F6368'));
+  }
+  if (name === SH.B) {
+    const tp = sh.getRange(2, colIdx_(SH.B, 'type'), rows - 1, 1);
+    rules.push(cf_(tp, 'Customer', COLORS.red, COLORS.redText));
+    rules.push(cf_(tp, 'Payment', COLORS.amber, COLORS.amberText));
+    rules.push(cf_(tp, 'Capital', COLORS.blue, COLORS.blueText));
+    try { sh.hideColumns(colIdx_(SH.B, 'data1'), 6); } catch (e) {}
   }
   sh.setConditionalFormatRules(rules);
   return sh;
@@ -782,7 +844,8 @@ function toCell_(v, type) {
     case 'bool': return !!v;
     case 'date': { if (!v) return ''; const d = parseDate_(v); return d || ''; }
     case 'datetime': { if (!v) return ''; if (v instanceof Date) return v; const d = new Date(v); return isNaN(d.getTime()) ? '' : d; }
-    default: { const s = v == null ? '' : String(v); return /^[=+\-@]/.test(s) && type === 'text' && !/^\+\d/.test(s) ? "'" + s : s; }
+    // Text columns are formatted as plain text (@), so only a leading "=" needs escaping.
+    default: { const s = v == null ? '' : String(v); return s.charAt(0) === '=' ? "'" + s : s; }
   }
 }
 
@@ -1102,7 +1165,8 @@ function saveCustomer_(req, ctx) {
     months: months, interest: interest, totalPayable: total, frequency: frequency,
     installments: installments, installmentAmount: instAmt, skipSundays: frequency === 'Daily' && !!c.skipSundays,
     startDate: startDate, firstDueDate: firstDueDate,
-    reminder: c.reminder !== false, notes: clean_(c.notes, 1000), updatedAt: new Date()
+    reminder: c.reminder !== false, notes: clean_(c.notes, 1000), updatedAt: new Date(),
+    location: clean_(c.location, 500), language: LANGS.indexOf(c.language) >= 0 ? c.language : 'English'
   };
   const sched = schedule_(rec);
   rec.finalDueDate = sched[sched.length - 1] || firstDueDate;
@@ -1132,11 +1196,15 @@ function saveCustomer_(req, ctx) {
 function deleteCustomer_(req, ctx) {
   const cur = getById_(SH.C, req.id);
   if (!cur) throw err_('Customer not found.');
-  if (String(req.confirm || '') !== 'DELETE') throw err_('Type DELETE to confirm.');
+  const pays = readTable_(SH.P).filter(function (p) { return p.customerId === cur.id; }).map(strip_);
+  const rems = readTable_(SH.R).filter(function (r) { return r.customerId === cur.id; }).map(strip_);
+  toBin_('Customer', cur.id, cur.name,
+    'Total ' + inr_(cur.totalPayable) + ' | Paid ' + inr_(cur.totalPaid) + ' | ' + pays.length + ' payment(s)',
+    { customer: strip_(cur), payments: pays, reminders: rems }, ctx);
   const np = deleteWhere_(SH.P, function (p) { return p.customerId === cur.id; });
   deleteWhere_(SH.R, function (r) { return r.customerId === cur.id; });
   deleteById_(SH.C, cur.id);
-  log_(ctx.role, 'Customer deleted', cur.id + ' ' + cur.name + ' | ' + np + ' payment(s) removed | Paid ' + inr_(cur.totalPaid));
+  log_(ctx.role, 'Customer moved to Bin', cur.id + ' ' + cur.name + ' | ' + np + ' payment(s) | Paid ' + inr_(cur.totalPaid));
   return { id: cur.id };
 }
 
@@ -1170,14 +1238,20 @@ function addPayment_(req, ctx) {
   const db = loadDb_();
   const c = db.customers.filter(function (x) { return x.id === p.customerId; })[0];
   if (!c) throw err_('Customer not found.');
+  const clientId = clean_(p.clientId, 60);
+  if (clientId) {
+    // Offline sync safety: the same device payment is never saved twice.
+    const dup = db.payments.filter(function (x) { return x.clientId === clientId; })[0];
+    if (dup) return { id: dup.id, customerId: dup.customerId, duplicate: true };
+  }
   const f = paymentFields_(p);
   if (f.amount > c.balance + 0.5 && !req.allowExcess) throw err_('Amount is more than the balance (' + inr_(c.balance) + ').');
   const id = nextId_('P', 100000);
   appendObj_(SH.P, Object.assign({
-    id: id, customerId: c.id, customerName: c.name,
+    id: id, customerId: c.id, customerName: c.name, clientId: clientId,
     balanceAfter: Math.max(0, round2_(c.balance - f.amount)), recordedBy: ctx.role, recordedAt: new Date()
   }, f));
-  log_(ctx.role, 'Payment added', id + ' | ' + c.id + ' ' + c.name + ' | ' + inr_(f.amount) + ' ' + f.mode + ' on ' + f.date);
+  log_(ctx.role, req.offline ? 'Payment synced (offline)' : 'Payment added', id + ' | ' + c.id + ' ' + c.name + ' | ' + inr_(f.amount) + ' ' + f.mode + ' on ' + f.date + ' ' + f.time);
   return { id: id, customerId: c.id };
 }
 
@@ -1194,8 +1268,9 @@ function updatePayment_(req, ctx) {
 function deletePayment_(req, ctx) {
   const cur = getById_(SH.P, req.id);
   if (!cur) throw err_('Payment not found.');
+  toBin_('Payment', cur.id, cur.customerName, inr_(cur.amount) + ' on ' + cur.date + ' ' + cur.time + ' (' + cur.mode + ')', { payment: strip_(cur) }, ctx);
   deleteById_(SH.P, cur.id);
-  log_(ctx.role, 'Payment deleted', cur.id + ' | ' + cur.customerName + ' | ' + inr_(cur.amount) + ' on ' + cur.date);
+  log_(ctx.role, 'Payment moved to Bin', cur.id + ' | ' + cur.customerName + ' | ' + inr_(cur.amount) + ' on ' + cur.date);
   return { id: cur.id, customerId: cur.customerId };
 }
 
@@ -1227,9 +1302,103 @@ function saveCapital_(req, ctx) {
 function deleteCapital_(req, ctx) {
   const cur = getById_(SH.K, req.id);
   if (!cur) throw err_('Entry not found.');
+  toBin_('Capital', cur.id, cur.type, inr_(cur.amount) + ' on ' + cur.date + (cur.note ? ' | ' + cur.note : ''), { entry: strip_(cur) }, ctx);
   deleteById_(SH.K, cur.id);
-  log_(ctx.role, 'Capital deleted', cur.id + ' ' + cur.type + ' ' + inr_(cur.amount));
+  log_(ctx.role, 'Capital moved to Bin', cur.id + ' ' + cur.type + ' ' + inr_(cur.amount));
   return { id: cur.id };
+}
+
+/* =====================================================================
+ * BIN (soft delete, kept for BIN_DAYS days)
+ * ===================================================================== */
+const BIN_CHUNK = 45000;
+
+function toBin_(type, refId, name, summary, data, ctx) {
+  const json = Utilities.base64Encode(JSON.stringify(data), Utilities.Charset.UTF_8);
+  if (json.length > BIN_CHUNK * 6) throw err_('This record is too large to move to the Bin. Export a statement first, then contact support.');
+  const obj = { id: nextId_('B', 1000), type: type, refId: refId, name: name, summary: summary, deletedAt: new Date(), deletedBy: ctx.role };
+  for (let i = 0; i < 6; i++) obj['data' + (i + 1)] = json.slice(i * BIN_CHUNK, (i + 1) * BIN_CHUNK);
+  appendObj_(SH.B, obj);
+}
+
+function binData_(b) {
+  let s = '';
+  for (let i = 1; i <= 6; i++) s += b['data' + i] || '';
+  return JSON.parse(Utilities.newBlob(Utilities.base64Decode(s)).getDataAsString('UTF-8'));
+}
+
+function daysLeft_(deletedAt) {
+  const t = new Date(deletedAt).getTime();
+  return Math.max(0, Math.ceil((t + BIN_DAYS * 86400000 - Date.now()) / 86400000));
+}
+
+function getBin_() {
+  purgeExpiredBin_();
+  return readTable_(SH.B).map(function (b) {
+    return { id: b.id, type: b.type, refId: b.refId, name: b.name, summary: b.summary, deletedAt: b.deletedAt, deletedBy: b.deletedBy, daysLeft: daysLeft_(b.deletedAt) };
+  }).reverse();
+}
+
+function appendMany_(name, objs) {
+  if (!objs.length) return;
+  const sh = sheet_(name), sc = SCHEMA[name];
+  const row = Math.max(sh.getLastRow() + 1, 2);
+  ensureRows_(sh, row + objs.length);
+  sh.getRange(row, 1, objs.length, sc.length).setValues(objs.map(function (o) {
+    return sc.map(function (f) { return toCell_(o[f[0]], f[2]); });
+  }));
+}
+
+function restoreBin_(req, ctx) {
+  const b = getById_(SH.B, req.id);
+  if (!b) throw err_('Item not found in the Bin.');
+  const d = binData_(b);
+  if (b.type === 'Customer') {
+    if (getById_(SH.C, d.customer.id)) throw err_('A customer with ID ' + d.customer.id + ' already exists.');
+    appendObj_(SH.C, d.customer);
+    const existing = {};
+    readTable_(SH.P).forEach(function (p) { existing[p.id] = true; });
+    appendMany_(SH.P, (d.payments || []).filter(function (p) { return !existing[p.id]; }));
+    appendMany_(SH.R, d.reminders || []);
+  } else if (b.type === 'Payment') {
+    if (!getById_(SH.C, d.payment.customerId)) throw err_('The customer for this payment no longer exists. Restore the customer first.');
+    if (getById_(SH.P, d.payment.id)) throw err_('This payment already exists.');
+    appendObj_(SH.P, d.payment);
+  } else if (b.type === 'Capital') {
+    if (getById_(SH.K, d.entry.id)) throw err_('This entry already exists.');
+    appendObj_(SH.K, d.entry);
+  }
+  deleteById_(SH.B, b.id);
+  log_(ctx.role, 'Restored from Bin', b.type + ' ' + b.refId + ' ' + b.name);
+  return { type: b.type, refId: b.refId };
+}
+
+function purgeBin_(req, ctx) {
+  const b = getById_(SH.B, req.id);
+  if (!b) throw err_('Item not found in the Bin.');
+  deleteById_(SH.B, b.id);
+  log_(ctx.role, 'Deleted forever', b.type + ' ' + b.refId + ' ' + b.name);
+  return { id: b.id };
+}
+
+function purgeExpiredBin_() {
+  const cutoff = Date.now() - BIN_DAYS * 86400000;
+  const n = deleteWhere_(SH.B, function (b) { return b.deletedAt && new Date(b.deletedAt).getTime() < cutoff; });
+  if (n) log_('system', 'Bin cleaned', n + ' item(s) older than ' + BIN_DAYS + ' days removed');
+}
+
+/* =====================================================================
+ * REMEMBER DEVICE (used by the app's PIN / fingerprint lock)
+ * ===================================================================== */
+function rememberDevice_(req, ctx) {
+  if (!checkPwd_(ctx.role, String(req.password || ''))) throw err_('Password is incorrect.');
+  const key = 'S_' + ctx.token;
+  const s = JSON.parse(props_().getProperty(key));
+  s.exp = Date.now() + REMEMBER_DAYS * 86400000;
+  s.remember = true;
+  props_().setProperty(key, JSON.stringify(s));
+  log_(ctx.role, 'Device lock enabled', 'Session extended to ' + REMEMBER_DAYS + ' days');
+  return { days: REMEMBER_DAYS };
 }
 
 function saveReminder_(req, ctx) {
@@ -1324,6 +1493,7 @@ function dailyJob() {
   if (yes_(s.DAILY_DIGEST)) sendDigest_(db, s);
   if (yes_(s.EMAIL_CUSTOMERS)) emailCustomers_(db, s);
   cleanSessions_();
+  purgeExpiredBin_();
 }
 
 function sendDigestNow() {
@@ -1418,7 +1588,7 @@ function emailCustomers_(db, s) {
     const target = c.nextDueDate > today ? c.nextDueDate : today;
     const k = sched.filter(function (d) { return d <= target; }).length;
     const dueNow = Math.max(0, Math.min(c.balance, round2_((k >= sched.length ? c.totalPayable : Math.min(c.totalPayable, k * c.installmentAmount)) - c.totalPaid)));
-    const body = fill_(s.TPL_REMINDER, {
+    const body = fill_(s['TPL_REMINDER' + (LANG_SUFFIX[c.language] || '')] || s.TPL_REMINDER, {
       name: c.name, business: s.BUSINESS_NAME, due_amount: inr_(dueNow), due_date: niceDate_(c.nextDueDate),
       paid: inr_(c.totalPaid), total: inr_(c.totalPayable), balance: inr_(c.balance), overdue: inr_(c.overdueAmount),
       installment: inr_(c.installmentAmount), upi: s.UPI_ID || '-', link: link, id: c.id, phone: s.OWNER_PHONE

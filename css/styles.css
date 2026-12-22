@@ -512,6 +512,34 @@ details.card[open] > summary .chev { transform: rotate(180deg); }
 .secure-note { display: flex; align-items: center; gap: 8px; justify-content: center; font-size: 12.5px; color: var(--muted); margin-top: 16px; }
 .secure-note svg { width: 15px; height: 15px; color: var(--green); }
 
+/* ---------- Offline / sync bar ---------- */
+.netbar { position: sticky; top: calc(var(--top-h) + var(--safe-t)); z-index: 29; max-width: var(--maxw); margin: 0 auto;
+  display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 12.5px; font-weight: 700; }
+.netbar svg { width: 16px; height: 16px; }
+.netbar span { flex: 1; }
+.netbar.off { background: #334155; color: #F1F5F9; }
+.netbar.sync { background: var(--amber-soft); color: var(--amber); }
+.netbar button { border: 0; background: var(--amber); color: #fff; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 700; }
+.tag-warn { background: var(--amber-soft); color: var(--amber); margin-top: 4px; }
+.tag-err { background: var(--red-soft); color: var(--red); margin-top: 4px; }
+
+/* ---------- Five-button contact row ---------- */
+.contact-row.c5 { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.contact-row .map svg { color: var(--teal); }
+.lang-seg { margin-bottom: 10px; }
+
+/* ---------- PIN lock ---------- */
+.pin-dots { display: flex; justify-content: center; gap: 16px; margin-top: 26px; }
+.pin-dots i { width: 15px; height: 15px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7); transition: .15s; }
+.pin-dots i.on { background: var(--gold); border-color: var(--gold); transform: scale(1.1); }
+.pin-dots.shake { animation: shake .4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-10px); } 40%, 80% { transform: translateX(10px); } }
+.pinpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 320px; margin: 0 auto; }
+.pinpad button { height: 64px; border-radius: 20px; border: 0; background: var(--card-2); color: var(--text); font-size: 26px; font-weight: 700; display: grid; place-items: center; }
+.pinpad button:active { background: var(--primary-soft); transform: scale(.96); }
+.pinpad button.pk-fn { background: transparent; color: var(--primary); }
+.pinpad button svg { width: 28px; height: 28px; }
+
 @media (min-width: 600px) {
   .view { padding-left: 18px; padding-right: 18px; }
   .tiles { grid-template-columns: 1fr 1fr; }
