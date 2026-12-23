@@ -170,7 +170,79 @@
     const target = c.nextDueDate && c.nextDueDate > t ? c.nextDueDate : t;
     const k = sch.filter(d => d <= target).length;
     const exp = k >= n ? c.totalPayable : Math.min(c.totalPayable, k * inst);
-    return Math.max(0, Math.min(c.balance, r2(exp - c.totalPaid)));
+    return Math.max(0, Math.min(c.balance, r2(Math.max(0, exp - c.totalPaid) + feeOut(c))));
+  }
+
+  /* ---------------- late fee (same formula as lateFee_ in Code.gs) ---------------- */
+  const feeOut = c => Math.max(0, r2((+c.lateFee || 0) - Math.max(0, c.totalPaid - c.totalPayable)));
+  const dayNum = s => Math.round(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 86400000);
+  function lateCfg() {
+    const s = set();
+    return { on: /^(yes|y|true|1|on)$/i.test(String(s.LATE_FEE || '').trim()), fixed: /^fixed$/i.test(String(s.LATE_FEE_TYPE || '').trim()),
+      value: Math.max(0, +s.LATE_FEE_VALUE || 0), grace: Math.max(0, Math.round(+s.LATE_FEE_GRACE || 0)), cap: Math.max(0, +s.LATE_FEE_CAP || 0),
+      from: /^\d{4}-\d{2}-\d{2}$/.test(String(s.LATE_FEE_FROM || '')) ? s.LATE_FEE_FROM : '' };
+  }
+  function lateFee(c, paysAsc, t, cfg) {
+    if (!cfg || !cfg.on || !cfg.value || c.lateFeeOff || !cfg.from) return 0;
+    const total = r2(c.totalPayable), sch = schedule(c), n = sch.length;
+    if (!n || total <= 0) return 0;
+    const inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
+    const expBy = k => (k >= n ? total : Math.min(total, k * inst));
+    let cum = 0; const pts = paysAsc.map(p => ({ d: dayNum(p.date), cum: (cum = r2(cum + (+p.amount || 0))) }));
+    const cumAt = day => { let v = 0; for (let i = 0; i < pts.length && pts[i].d <= day; i++) v = pts[i].cum; return v; };
+    const tDay = dayNum(t), fromDay = dayNum(cfg.from);
+    let fee = 0;
+    for (let k = 1; k <= n; k++) {
+      const start = Math.max(dayNum(sch[k - 1]) + cfg.grace + 1, fromDay);
+      if (start > tDay) continue;
+      const need = expBy(k), amt = need - expBy(k - 1);
+      if (amt <= 0) continue;
+      if (cfg.fixed) { const hit = pts.find(x => x.cum + 0.005 >= need); if (!hit || hit.d >= start) fee += cfg.value; continue; }
+      let day = start;
+      const marks = pts.filter(x => x.d > start && x.d <= tDay).map(x => x.d); marks.push(tDay + 1);
+      marks.forEach(m => { if (m <= day) return; fee += Math.max(0, Math.min(amt, need - cumAt(day))) * cfg.value / 100 / 30 * (m - day); day = m; });
+    }
+    if (cfg.cap > 0) fee = Math.min(fee, cfg.cap);
+    return Math.round(fee);
+  }
+
+  /* ---------------- payment record / customer rating ---------------- */
+  // When each installment was fully paid (waivers do not count as paying).
+  function instTimeline(c) {
+    const sch = schedule(c), n = sch.length; if (!n) return [];
+    const total = r2(c.totalPayable), inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
+    const expBy = k => (k >= n ? total : Math.min(total, k * inst));
+    const pays = (S.pmap[c.id] || []).filter(p => p.mode !== 'Waiver').slice().sort((a, b) => a.date.localeCompare(b.date));
+    let cum = 0; const pts = pays.map(p => ({ d: p.date, cum: (cum = r2(cum + (+p.amount || 0))) }));
+    return sch.map((due, i) => { const hit = pts.find(x => x.cum + 0.005 >= expBy(i + 1)); return { due, paidOn: hit ? hit.d : '' }; });
+  }
+  const RATE_LABELS = [[90, 'Excellent', 5, 'green'], [75, 'Good', 4, 'teal'], [55, 'Average', 3, 'amber'], [35, 'Risky', 2, 'orange'], [0, 'Poor', 1, 'red']];
+  // Rating for a person across all their loans (matched by mobile number).
+  function rating(c) {
+    const key = normPhone(c.phone), loans = S.db.customers.filter(x => normPhone(x.phone) === key), t = today();
+    let pts = 0, cnt = 0; const r = { onTime: 0, late: 0, veryLate: 0, unpaid: 0, loans: loans.length, closed: loans.filter(x => x.status === 'Completed').length, waived: 0 };
+    loans.forEach(l => {
+      r.waived += (S.pmap[l.id] || []).filter(p => p.mode === 'Waiver').length;
+      instTimeline(l).forEach(x => {
+        if (x.due >= t) return;
+        const late = diffDays(x.due, x.paidOn || t);
+        cnt++;
+        if (!x.paidOn && late > 30) { r.unpaid++; return; }
+        if (late <= 0) { r.onTime++; pts += 1; } else if (late <= 7) { r.late++; pts += late <= 3 ? 0.85 : 0.65; } else if (late <= 30) { r.veryLate++; pts += 0.35; } else { r.veryLate++; }
+      });
+    });
+    if (!cnt) return Object.assign(r, { score: null, label: 'New', stars: 0, color: 'blue' });
+    const score = Math.max(0, Math.round(pts / cnt * 100) - Math.min(15, r.waived * 5));
+    const L = RATE_LABELS.find(x => score >= x[0]);
+    return Object.assign(r, { score, label: L[1], stars: L[2], color: L[3], count: cnt });
+  }
+  const stars = n => [1, 2, 3, 4, 5].map(i => `<span class="star ${i <= n ? 'on' : ''}">${ic('star')}</span>`).join('');
+  function ratingCard(c) {
+    const r = rating(c);
+    return `<div class="card rate-card rc-${r.color}"><div class="card-h">Payment record <span class="rate-pill">${r.score == null ? 'New' : r.score + '/100'}</span></div>
+      <div class="rate-top"><div class="stars">${stars(r.stars)}</div><b>${esc(r.label)}</b></div>
+      <div class="rate-grid"><div><b>${r.onTime}</b><small>On time</small></div><div><b>${r.late}</b><small>1-7 days late</small></div><div><b>${r.veryLate}</b><small>Over a week late</small></div><div><b>${r.unpaid}</b><small>Unpaid 30+ days</small></div></div>
+      <small class="muted">${r.loans} loan${r.loans === 1 ? '' : 's'} with this mobile (${r.closed} closed)${r.waived ? '  |  ' + r.waived + ' waiver(s)' : ''}. ${r.score == null ? 'No installment has fallen due yet.' : 'Based on every past installment.'}</small></div>`;
   }
 
   function calcStats() {
@@ -180,7 +252,8 @@
     db.customers.forEach(c => {
       st.disbursed += c.principal; st.receivable += c.totalPayable; st.outstanding += c.balance;
       st.overdue += c.overdueAmount; st.interestExpected += c.interest;
-      if (c.totalPayable > 0) st.interestEarned += c.totalPaid * c.interest / c.totalPayable;
+      if (c.totalPayable > 0) st.interestEarned += Math.min(c.totalPaid, c.totalPayable) * c.interest / c.totalPayable;
+      st.lateFees = (st.lateFees || 0) + (+c.lateFee || 0);
       st.counts[c.status] = (st.counts[c.status] || 0) + 1;
       if (c.status === 'Due Today' || c.status === 'Overdue') st.dueTodayAmt += dueNow(c);
     });
@@ -213,7 +286,7 @@
       name: c.name, id: c.id, business: s.BUSINESS_NAME || 'FinTrack', phone: s.OWNER_PHONE || '',
       total: inr(c.totalPayable), paid: inr(c.totalPaid), balance: inr(c.balance), installment: inr(c.installmentAmount),
       due_amount: inr(due || c.installmentAmount), due_date: fd(c.nextDueDate), overdue: inr(c.overdueAmount),
-      upi: s.UPI_ID || '-', link: payLink(c), balance_after: inr(Math.max(0, c.balance - (due || c.installmentAmount)))
+      upi: s.UPI_ID || '-', link: payLink(c), balance_after: inr(Math.max(0, c.balance - (due || c.installmentAmount))), late_fee: inr(+c.lateFee || 0)
     }, extra || {});
   }
   const fill = (tpl, v) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? v[k] : m));
@@ -310,17 +383,18 @@
     let paid = 0, last = '';
     pays.forEach(p => { paid += +p.amount || 0; if (p.date > last) last = p.date; });
     paid = r2(paid);
-    const balance = Math.max(0, r2(total - paid));
+    const fee = lateFee(c, pays, t, lateCfg()), fOut = Math.max(0, r2(fee - Math.max(0, paid - total)));
+    const balance = Math.max(0, r2(total + fee - paid));
     const sch = schedule(c), n = sch.length || 1;
     const inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
     const expBy = k => (k >= n ? total : Math.min(total, k * inst));
-    let overdue = balance > 0 ? Math.max(0, r2(expBy(sch.filter(d => d < t).length) - paid)) : 0;
+    let overdue = balance > 0 ? Math.max(0, r2(expBy(sch.filter(d => d < t).length) - paid)) + fOut : 0;
     if (overdue < 1) overdue = 0;
     let paidInst = 0;
     for (let k = 1; k <= n; k++) { if (paid + 0.005 >= expBy(k)) paidInst = k; else break; }
     const nextDue = balance > 0 && sch.length ? sch[Math.min(paidInst, sch.length - 1)] : '';
     const status = total > 0 && balance <= 0 ? 'Completed' : overdue > 0 ? 'Overdue' : nextDue === t ? 'Due Today' : 'Active';
-    return { totalPaid: paid, balance, paidInstallments: paidInst, nextDueDate: nextDue, overdueAmount: overdue, lastPaymentDate: last, status };
+    return { totalPaid: paid, balance, paidInstallments: paidInst, nextDueDate: nextDue, overdueAmount: overdue, lastPaymentDate: last, status, lateFee: fee };
   }
 
   function applyQueue() {
@@ -693,6 +767,7 @@
       <div class="quick-row">
         ${isAdmin() ? `<button class="qa" data-act="nav" data-to="#/new"><span class="qi c-teal">${ic('user-plus')}</span>New Loan</button>` : ''}
         <button class="qa" data-act="quickPay"><span class="qi c-green">${ic('hand-coins')}</span>Collect</button>
+        <button class="qa" data-act="nav" data-to="#/quickpay/voice"><span class="qi c-violet">${ic('mic')}</span>Voice</button>
         <button class="qa" data-act="nav" data-to="#/reminders"><span class="qi c-amber">${ic('bell-ring')}</span>Reminders</button>
         <button class="qa" data-act="nav" data-to="#/reports"><span class="qi c-indigo">${ic('file-text')}</span>Reports</button>
         ${!isAdmin() ? `<button class="qa" data-act="refresh"><span class="qi c-blue">${ic('refresh-cw')}</span>Sync</button>` : ''}
@@ -944,7 +1019,7 @@
 
       <section class="bal-card">
         <div class="bc-top"><div><label>${done ? 'Loan closed' : 'Balance to collect'}</label><div class="bc-amt" style="color:${done ? 'var(--green)' : 'inherit'}">${inr(c.balance)}</div>
-          <div class="bc-of">Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable)}</div></div>
+          <div class="bc-of">Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable)}${c.lateFee > 0 ? ' + late fee ' + inr(c.lateFee) : ''}</div></div>
           <div class="ring" style="--p:${pct};--c:${ringCol}"><span>${pct}%</span></div></div>
         <div class="bc-grid">
           <div><label>Installment</label><b>${inr(c.installmentAmount)} / ${per}</b></div>
@@ -953,6 +1028,8 @@
           <div><label>Amount due now</label><b style="color:${c.overdueAmount > 0 ? 'var(--red)' : 'inherit'}">${inr(due)}</b></div>
           <div><label>Final deadline</label><b>${fd(c.finalDueDate)}</b></div>
           <div><label>Overdue</label><b style="color:${c.overdueAmount > 0 ? 'var(--red)' : 'var(--green)'}">${inr(c.overdueAmount)}</b></div>
+          ${c.lateFee > 0 ? `<div><label>Late fee</label><b style="color:var(--amber)">${inr(c.lateFee)}</b><div class="small muted">${feeOut(c) > 0 ? inr(feeOut(c)) + ' unpaid' : 'Paid'}</div></div>` : ''}
+          ${c.lateFeeOff && lateCfg().on ? `<div><label>Late fee</label><b>Off for this loan</b></div>` : ''}
         </div>
         ${done ? `<div class="done-banner st-completed">${ic('badge-check')} Fully collected${c.lastPaymentDate ? ' on ' + fd(c.lastPaymentDate) : ''}</div>` :
           c.overdueAmount > 0 ? `<div class="done-banner st-overdue">${ic('triangle-alert')} ${inr(c.overdueAmount)} overdue since ${fd(c.nextDueDate)}</div>` : ''}
@@ -965,6 +1042,7 @@
         <button class="act" data-act="stmt" data-id="${esc(c.id)}"><span class="ai c-amber">${ic('file-down')}</span>Statement</button>
       </div>
 
+      ${ratingCard(c)}
       <div class="card"><div class="card-h">Payment history <span class="count">${pays.length}</span></div>
         ${pays.length ? pays.map(p => payItem(p)).join('') : emptyState('receipt', 'No payments yet', 'Tap Add payment when the customer pays')}</div>
 
@@ -994,7 +1072,7 @@
         <div><dt>First due</dt><dd>${fd(c.firstDueDate)}</dd></div>
         <div><dt>Last payment</dt><dd>${fd(c.lastPaymentDate)}</dd></div>
         <div><dt>Effective rate</dt><dd>${effRate(c)}</dd></div>
-      </dl></div>
+      </dl>${isAdmin() ? `<button class="btn outline block" style="margin-top:12px" data-act="agreement" data-id="${esc(c.id)}">${ic('file-signature')} Loan agreement with signature</button>` : ''}</div>
 
       <div class="card"><div class="card-h">Customer info</div><dl class="kv">
         <div><dt>Mobile</dt><dd>${esc(c.phone)}</dd></div>
@@ -1105,6 +1183,7 @@
       <div class="form-sec"><div class="sec-t">${ic('user-round')} Customer details</div>
         ${fld('name', 'Full name', 'text', d.name, { req: 1, ph: 'Customer name' })}
         <div class="grid2">${fld('phone', 'Mobile', 'tel', d.phone, { req: 1, ph: '10 digits' })}${fld('altPhone', 'Alternate mobile', 'tel', d.altPhone)}</div>
+        <div id="phoneHint"></div>
         ${fld('email', 'Email (optional)', 'email', d.email, { ph: 'For statements & reminders' })}
         <div class="fld"><label for="f_address">Address</label><div class="inp"><textarea id="f_address" rows="2">${esc(d.address || '')}</textarea></div></div>
         <div class="grid2">${fld('idProof', 'ID proof', 'text', d.idProof, { ph: 'Aadhaar / PAN no.' })}${fld('guarantor', 'Guarantor', 'text', d.guarantor)}</div>
@@ -1137,6 +1216,7 @@
       <div class="form-sec"><div class="sec-t">${ic('bell')} Reminders & notes</div>
         <div class="switch-row" style="margin-bottom:12px"><div><b>Payment reminders</b><small>Show this customer in reminder lists</small></div>
           <label class="switch"><input type="checkbox" id="f_reminder" ${d.reminder !== false ? 'checked' : ''}><span></span></label></div>
+        ${lateCfg().on || (c && c.lateFeeOff) ? `<div class="switch-row"><div><b>No late fee for this loan</b><small>Late fee is on for overdue loans (More > Late fee)</small></div><label class="switch"><input type="checkbox" id="f_lateFeeOff" ${d.lateFeeOff ? 'checked' : ''}><span></span></label></div>` : ''}
         <div class="fld"><label for="f_notes">Notes</label><div class="inp"><textarea id="f_notes" rows="3" placeholder="Collateral, references, terms...">${esc(d.notes || '')}</textarea></div></div>
       </div>
       ${c && (S.pmap[c.id] || []).length ? `<div class="alert warn">${ic('info')}<div>This customer already has ${(S.pmap[c.id] || []).length} payment(s). Changing amounts or dates recalculates the balance and schedule.</div></div>` : ''}
@@ -1237,6 +1317,19 @@
       }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
     };
 
+    // Existing customer with this mobile: show their payment record before lending again.
+    const hintPhone = () => {
+      const ph = F('phone').value.replace(/\D/g, ''), box = $('#phoneHint');
+      if (!box) return;
+      const others = ph.length >= 10 ? S.db.customers.filter(x => normPhone(x.phone) === normPhone(ph) && (!c || x.id !== c.id)) : [];
+      if (!others.length) { box.innerHTML = ''; return; }
+      const r = rating(others[0]);
+      box.innerHTML = `<div class="alert ${r.stars && r.stars <= 2 ? 'warn' : 'info'} phone-hint">${ic(r.stars && r.stars <= 2 ? 'shield-alert' : 'history')}<div><b>Existing customer: ${esc(others[0].name)}</b>
+        <div class="stars sm">${stars(r.stars)}</div>${esc(r.label)}${r.score != null ? ' (' + r.score + '/100)' : ''}  |  ${others.length} loan(s), ${others.filter(x => x.status === 'Completed').length} closed, balance ${inr(others.reduce((a, x) => a + x.balance, 0))}</div></div>`;
+      icons();
+    };
+    F('phone').addEventListener('input', hintPhone); hintPhone();
+
     $('#cf').onsubmit = async e => {
       e.preventDefault();
       const obj = {
@@ -1246,7 +1339,7 @@
         interest: +F('interest').value || 0, frequency: st.freq, installments: +F('installments').value || 1,
         installmentAmount: +F('installmentAmount').value || 0, skipSundays: F('skipSundays').checked,
         startDate: F('startDate').value, firstDueDate: F('firstDueDate').value, reminder: F('reminder').checked, notes: F('notes').value.trim(),
-        location: F('location').value.trim(), language: st.lang
+        location: F('location').value.trim(), language: st.lang, lateFeeOff: F('lateFeeOff') ? F('lateFeeOff').checked : !!(c && c.lateFeeOff)
       };
       if (!obj.name) return toast('Enter customer name', 'err');
       if (!/^\+?\d{10,13}$/.test(obj.phone.replace(/[\s-]/g, ''))) return toast('Enter a valid 10-digit mobile number', 'err');
@@ -1256,28 +1349,31 @@
         const r = await api('saveCustomer', { customer: obj });
         toast(c ? 'Profile updated' : 'Profile created');
         location.hash = '#/customer/' + r.result.id;
+        if (!c) setTimeout(() => { if (FT.afterNewLoan) FT.afterNewLoan(r.result.id); }, 600);
       } catch (err) { toast(err.message, 'err'); }
     };
   }
 
   /* ---------------- payment sheet ---------------- */
-  function openPaySheet(c, pay) {
+  // pre: optional prefill for a new payment { amount, mode, date, note } (used by voice entry).
+  function openPaySheet(c, pay, pre) {
+    pre = pay ? {} : (pre || {});
     const due = dueNow(c);
-    const def = pay ? pay.amount : (due || Math.min(c.installmentAmount, c.balance));
+    const def = pay ? pay.amount : (pre.amount || due || Math.min(c.installmentAmount, c.balance));
     const chips = [['Installment', Math.min(c.installmentAmount, c.balance)], ['Due now', due], ['Full balance', c.balance]].filter((x, i, a) => x[1] > 0 && a.findIndex(y => y[1] === x[1]) === i);
-    let mode = pay ? pay.mode : 'Cash';
+    let mode = pay ? pay.mode : (pre.mode || 'Cash');
     sheet(`<h3>${pay ? 'Edit payment' : 'Record payment'}</h3><p class="sub">${esc(c.name)}  |  Balance ${inr(c.balance + (pay ? pay.amount : 0))}</p>
       <div class="amt-input"><span>₹</span><input id="pAmt" type="number" inputmode="decimal" step="any" min="0" value="${def || ''}"></div>
       ${pay ? '' : `<div class="quick">${chips.map(x => `<button type="button" data-v="${x[1]}">${x[0]}  ${inr(x[1])}</button>`).join('')}</div>`}
       <div class="grid2">
-        <div class="fld"><label>Date</label><div class="inp"><input id="pDate" type="date" value="${pay ? pay.date : today()}" max="${today()}"></div></div>
+        <div class="fld"><label>Date</label><div class="inp"><input id="pDate" type="date" value="${pay ? pay.date : (pre.date || today())}" max="${today()}"></div></div>
         <div class="fld"><label>Time</label><div class="inp"><input id="pTime" type="time" value="${pay ? to24(pay.time) : nowTime()}"></div></div>
       </div>
       <div class="small muted" id="pDay" style="margin:-4px 2px 10px"></div>
       <label class="fl">Payment mode</label>
       <div class="seg wrap" id="pMode">${['Cash', 'UPI', 'Bank', 'Cheque', 'Other', 'Waiver'].map(m => `<button type="button" data-v="${m}" class="${m === mode ? 'on' : ''}">${m}</button>`).join('')}</div>
       <div class="fld"><label>Reference / UTR (optional)</label><div class="inp"><input id="pRef" value="${esc(pay ? pay.reference : '')}" placeholder="UPI ref, cheque no..."></div></div>
-      <div class="fld"><label>Note (optional)</label><div class="inp"><input id="pNote" value="${esc(pay ? pay.note : '')}"></div></div>
+      <div class="fld"><label>Note (optional)</label><div class="inp"><input id="pNote" value="${esc(pay ? pay.note : (pre.note || ''))}"></div></div>
       <div class="small muted" id="pAfter" style="margin:0 2px 12px"></div>
       <button class="btn primary block lg" id="pSave">${ic('check')} ${pay ? 'Update payment' : 'Save payment'}</button>`, body => {
       const amt = $('#pAmt', body);
@@ -1678,12 +1774,14 @@
       ${isAdmin() ? `<div class="sec-title">Personal  |  only you can see</div><div class="menu">
         ${menuItem('notebook-pen', 'amber', 'Notes', 'Checklists, pins, tags, reminders', 'data-act="nav" data-to="#/notes"')}
         ${menuItem('piggy-bank', 'green', 'My money', 'Personal income and expenses', 'data-act="nav" data-to="#/money"')}
+        ${menuItem('briefcase-business', 'violet', 'Freelance', 'Clients, quotes, projects, time, recurring', 'data-act="nav" data-to="#/work"')}
         ${menuItem('receipt-text', 'indigo', 'Invoices', 'Freelance invoices as PDF', 'data-act="nav" data-to="#/invoices"')}
       </div>` : ''}
       ${isAdmin() ? `<div class="sec-title">Admin settings</div><div class="menu">
         ${menuItem('building-2', 'teal', 'Brand & business profile', 'Brand name on messages, QR, PDFs; contact', 'data-act="nav" data-to="#/settings/business"')}
         ${menuItem('qr-code', 'green', 'UPI & payments', s.UPI_ID || 'Not set', 'data-act="nav" data-to="#/settings/upi"')}
         ${menuItem('message-square-text', 'amber', 'Reminders & messages', 'Templates, daily email', 'data-act="nav" data-to="#/settings/messages"')}
+        ${menuItem('timer-reset', 'orange', 'Late fee', lateCfg().on ? 'On  |  ' + (lateCfg().fixed ? inr(lateCfg().value) + ' per late installment' : lateCfg().value + '% a month') : 'Off', 'data-act="nav" data-to="#/latefee"')}
         ${menuItem('shield-check', 'red', 'Security', 'Passwords, staff access, devices', 'data-act="nav" data-to="#/settings/security"')}
         ${menuItem('history', 'blue', 'Activity log', 'Every change with time', 'data-act="nav" data-to="#/log"')}
         ${menuItem('calculator', 'violet', 'Recalculate balances', 'Rebuild all totals in the sheet', 'data-act="recalc"')}
@@ -1692,7 +1790,7 @@
       <div class="menu">
         ${menuItem('smartphone', 'blue', 'Install as mobile app', 'Home screen icon, works offline', 'data-act="nav" data-to="#/install"')}
         ${menuItem(lockCfg() ? 'lock-keyhole' : 'lock-open', 'teal', 'App lock', lockCfg() ? 'On  |  PIN' + (lockCfg().bio ? ' + fingerprint' : '') : 'Off  |  set a PIN or fingerprint', 'data-act="nav" data-to="#/settings/applock"')}
-        <button data-act="theme"><span class="mi c-indigo">${ic(dark ? 'sun' : 'moon')}</span><span>${dark ? 'Light mode' : 'Dark mode'}</span>${ic('chevron-right', 'chev')}</button>
+        ${menuItem('palette', 'indigo', 'Appearance', (FT.appearanceLabel ? FT.appearanceLabel() : (dark ? 'Dark' : 'Light')), 'data-act="nav" data-to="#/appearance"')}
         ${configured() ? '' : menuItem('server', 'teal', 'Backend connection', apiUrl().slice(0, 42) + '...', 'data-act="changeApi"')}
         <button data-act="logout"><span class="mi c-red">${ic('log-out')}</span><span style="color:var(--red)">Logout</span>${ic('chevron-right', 'chev')}</button>
       </div>
@@ -1766,7 +1864,7 @@
     try {
       const items = await api('getBin', {}, { silent: true });
       if (location.hash !== '#/bin') return;
-      const icon = { Customer: ['user-x', 'c-red'], Payment: ['receipt', 'c-amber'], Capital: ['landmark', 'c-blue'], Note: ['notebook-pen', 'c-amber'], Event: ['calendar-days', 'c-violet'], Money: ['piggy-bank', 'c-green'], Invoice: ['receipt-text', 'c-indigo'] };
+      const icon = { Customer: ['user-x', 'c-red'], Payment: ['receipt', 'c-amber'], Capital: ['landmark', 'c-blue'], Note: ['notebook-pen', 'c-amber'], Event: ['calendar-days', 'c-violet'], Money: ['piggy-bank', 'c-green'], Invoice: ['receipt-text', 'c-indigo'], Quote: ['file-text', 'c-violet'], Client: ['user-round', 'c-blue'], Project: ['kanban', 'c-amber'], Time: ['timer', 'c-teal'], Recurring: ['repeat', 'c-green'] };
       view(`<div class="alert info">${ic('info')}<div>Restore anything deleted by mistake within 30 days. After that it is removed permanently.</div></div>
         ${items.length ? items.map(b => `<div class="rem-item"><div class="rem-top"><div class="pi-ic ${(icon[b.type] || icon.Payment)[1]}">${ic((icon[b.type] || icon.Payment)[0])}</div>
           <div class="li-main"><b>${esc(b.name)}</b><small style="white-space:normal">${esc(b.type)} ${esc(b.refId)}  |  ${esc(b.summary)}</small>
@@ -1845,7 +1943,7 @@
         ${langSeg('English')}
         ${LANGS.map(l => `<div class="tpl-group" data-lang="${l}" ${l === 'English' ? '' : 'hidden'}>
           ${ta('TPL_REMINDER' + LANG_SUFFIX[l], 'Reminder message (' + l + ')')}${ta('TPL_REQUEST' + LANG_SUFFIX[l], 'Payment request with QR (' + l + ')', 6)}${ta('TPL_RECEIPT' + LANG_SUFFIX[l], 'Payment receipt (' + l + ')')}</div>`).join('')}
-        <div class="ph-help">Placeholders: <code>{name}</code> <code>{business}</code> <code>{due_amount}</code> <code>{due_date}</code> <code>{installment}</code> <code>{paid}</code> <code>{total}</code> <code>{balance}</code> <code>{overdue}</code> <code>{upi}</code> <code>{link}</code> <code>{phone}</code>. Receipt also: <code>{amount}</code> <code>{date}</code> <code>{day}</code> <code>{time}</code> <code>{mode}</code></div></div>
+        <div class="ph-help">Placeholders: <code>{name}</code> <code>{business}</code> <code>{due_amount}</code> <code>{due_date}</code> <code>{installment}</code> <code>{paid}</code> <code>{total}</code> <code>{balance}</code> <code>{overdue}</code> <code>{upi}</code> <code>{link}</code> <code>{phone}</code> <code>{late_fee}</code>. Receipt also: <code>{amount}</code> <code>{date}</code> <code>{day}</code> <code>{time}</code> <code>{mode}</code></div></div>
         <button class="btn primary block lg" id="sv">${ic('check')} Save</button>`);
       bindLang($('#view'), 'English', l => $$('.tpl-group').forEach(g => { g.hidden = g.dataset.lang !== l; }));
       const tplKeys = [];
@@ -2030,7 +2128,7 @@
 
   /* ---------------- extension modules (js/tools.js, js/personal.js) ---------------- */
   const FT = {
-    S, LS, CFG, brandName, $, $$, esc, ic, icons, nf, r2, inr, compact, pad, ymd, pd, today, addDays, addMonths, MON, DAYS,
+    S, LS, CFG, brandName, lateCfg, lateFee, feeOut, rating, ratingCard, instTimeline, stars, quickPay, pill, effRate, payLink, $, $$, esc, ic, icons, nf, r2, inr, compact, pad, ymd, pd, today, addDays, addMonths, MON, DAYS,
     fd, fds, fdt, dayName, diffDays, rel, initials, avColor, avatar, isAdmin, isIOS, normPhone, waLink, smsLink, set,
     api, setPriv, toast, sheet, closeSheet, confirmBox, setTop, view, emptyState, menuItem, fld, pwdField,
     qrCanvas, upiUrl, downloadBlob, blobToB64, copyText, shareSheet, schedule, scheduleRows, dueNow, gcalLink,

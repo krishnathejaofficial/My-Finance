@@ -56,7 +56,26 @@ website is a static site hosted on Vercel.
   save the moment you pick them, with a live preview. GST
   (CGST + SGST or IGST), discounts, amount in words, a UPI QR for the balance, bank details and signature.
   Share the PDF on WhatsApp, email or SMS, record payments (optionally added to My money as income)
-- **Install as an app**: add to the home screen on Android and iPhone, with shortcuts; or build an
+- **Freelance** (admin only, More > Freelance): **quotations** that become an invoice with one tap;
+  **recurring invoices** for retainer clients (weekly, monthly, quarterly or yearly), created every
+  morning and optionally emailed; a **client list** with each client's invoices, payments, balance and a
+  statement PDF; **projects** with milestones, deadlines, budget and payment status (bill a milestone
+  with one tap); and a **time tracker** (running timer or manual hours) that turns unbilled hours into
+  invoice lines
+- **Expense receipts**: attach a photo of the bill to any entry in My money
+- **Late fee** (off by default, More > Late fee): a % a month or a fixed amount per late installment,
+  with grace days and an optional cap. It only counts days after you turn it on. It can be switched off
+  for one loan, and a Waiver payment forgives it
+- **Customer rating**: 1 to 5 stars from the payment history (on time, late, unpaid), shown on the
+  profile and while typing a mobile number for a new loan, to guide future lending
+- **Loan agreement PDF** with the borrower's and guarantor's signature, drawn with a finger, offered
+  when a loan is created (or from the customer profile). The terms can be edited. They are a general
+  template: have them checked for your state's money-lending rules before relying on them
+- **Voice entry**: say "Ramesh paid 2000 cash" (or type it) to open a filled payment for that customer
+- **Appearance**: light, dark, same as phone, or dark on a schedule (for example 7 PM to 6 AM),
+  and large or extra large text
+- **Install as an app**: add to the home screen on Android and iPhone, with shortcuts (record payment,
+  voice payment, today's dues, UPI collect); or build an
   Android APK with PWABuilder (steps in **More > Install as mobile app**)
 - **Security**: salted, hashed passwords, forced change of the default password, 12-hour sessions,
   lockout after 6 failed attempts, admin vs staff roles, "logout all devices", activity log
@@ -79,6 +98,12 @@ You only need a blank Google Sheet. `setup` creates these tabs with headers and 
 | Events | Your calendar events (admin only) |
 | My Money | Personal income, expenses and transfers (admin only) |
 | Invoices | Freelance invoices (admin only) |
+| Quotes | Quotations / estimates (admin only) |
+| Clients | Freelance clients (admin only) |
+| Projects | Projects with milestones (admin only) |
+| Time Log | Hours worked per project (admin only) |
+| Recurring | Recurring invoice templates (admin only) |
+| Files | Signatures and receipt photos, stored as text (admin only, data columns hidden) |
 | Private | Personal settings: money setup, invoice profile, logo (admin only) |
 | Bin | Deleted items kept for 30 days (data columns are hidden) |
 | Activity Log | Every change with time and user |
@@ -103,6 +128,10 @@ not by typing into the sheet.
 
 After you change `Code.gs` later, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**.
 That keeps the same URL. Then run **setup** once more so new sheets and columns are added (your data stays).
+
+Version 1.3 adds new sheets and columns (Quotes, Clients, Projects, Time Log, Recurring, Files, the
+Customers late fee columns). They are created automatically on the first request after you deploy
+the new version, so you do not need to run setup. No new permissions are needed.
 
 Version 1.2 adds the `script.external_request` permission (used to read the free holiday calendars).
 Update `appsscript.json` too, and approve the new permission when you run **setup**.

@@ -40,7 +40,8 @@
     const target = c.nextDueDate && c.nextDueDate > today ? c.nextDueDate : today;
     const k = sch.filter(d => d <= target).length;
     const exp = k >= n ? c.totalPayable : Math.min(c.totalPayable, k * inst);
-    return Math.max(0, Math.min(c.balance, Math.round((exp - c.totalPaid) * 100) / 100));
+    const feeOut = Math.max(0, (+c.lateFee || 0) - Math.max(0, c.totalPaid - c.totalPayable));
+    return Math.max(0, Math.min(c.balance, Math.round((Math.max(0, exp - c.totalPaid) + feeOut) * 100) / 100));
   }
 
   function qrImg(text) {
@@ -78,7 +79,7 @@
     $('#root').innerHTML = `
       <section class="bal-card float-card">
         <div class="bc-top"><div><label>${done ? 'Loan fully paid' : 'Balance to pay'}</label><div class="bc-amt" style="color:${done ? 'var(--green)' : 'inherit'}">${inr(c.balance)}</div>
-        <div class="bc-of">Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable)}</div></div>
+        <div class="bc-of">Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable + (+c.lateFee || 0))}</div>${c.lateFee > 0 ? `<div class="bc-of" style="color:var(--red)">Includes late fee ${inr(c.lateFee)}</div>` : ''}</div>
         <div class="ring" style="--p:${pct};--c:${done ? 'var(--green)' : c.status === 'Overdue' ? 'var(--red)' : 'var(--primary)'}"><span>${pct}%</span></div></div>
         <div class="bc-grid">
           <div><label>Status</label><span class="pill ${STATUS[c.status] || ''}">${esc(done ? 'Completed' : c.status)}</span></div>

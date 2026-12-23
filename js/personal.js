@@ -10,7 +10,8 @@
     shareSheet, schedule, upiUrl } = FT;
 
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
-  const P = () => S.priv || { notes: [], events: [], money: [], invoices: [], pfConfig: null, invProfile: {}, invLogo: '' };
+  const EMPTY_PRIV = { notes: [], events: [], money: [], invoices: [], quotes: [], clients: [], projects: [], timelog: [], recurring: [], pfConfig: null, invProfile: {}, invLogo: '' };
+  const P = () => (S.priv ? Object.assign({}, EMPTY_PRIV, S.priv) : EMPTY_PRIV);
   const here = h => location.hash === h || location.hash.indexOf(h + '/') === 0;
   const uid = () => Math.random().toString(36).slice(2, 10);
   const mkey = d => String(d).slice(0, 7);
@@ -34,8 +35,8 @@
   function adminOnly() { if (isAdmin()) return true; location.hash = '#/more'; return false; }
   function loading(title) { setTop(title, { back: '#/more' }); view(`<div class="card">${emptyState('loader', 'Loading...', 'Fetching from your Google Sheet')}</div>`); }
 
-  async function saveItem(kind, item, okMsg) {
-    const r = await api('saveItem', { kind, item });
+  async function saveItem(kind, item, okMsg, extra) {
+    const r = await api('saveItem', Object.assign({ kind, item }, extra || {}));
     S.privAt = Date.now();
     if (okMsg) toast(okMsg);
     return r.result;
@@ -305,9 +306,9 @@
   const CAL_TYPES = {
     holiday: ['Public holidays', 'flag', 'red'], festival: ['Festivals', 'sparkles', 'amber'], observance: ['Observances', 'star', 'violet'],
     dues: ['Loan dues', 'hand-coins', 'blue'], follow: ['Follow-ups', 'bell-ring', 'teal'], events: ['My events', 'calendar-heart', 'indigo'],
-    notes: ['Note reminders', 'notebook-pen', 'amber'], invoices: ['Invoice dues', 'receipt-text', 'green']
+    notes: ['Note reminders', 'notebook-pen', 'amber'], invoices: ['Invoice dues', 'receipt-text', 'green'], projects: ['Project deadlines', 'kanban', 'orange']
   };
-  const calOn = () => Object.assign({ holiday: true, festival: true, observance: false, dues: true, follow: true, events: true, notes: true, invoices: true }, LS.get('calFilters', {}));
+  const calOn = () => Object.assign({ holiday: true, festival: true, observance: false, dues: true, follow: true, events: true, notes: true, invoices: true, projects: true }, LS.get('calFilters', {}));
   const EVENT_CATS = ['Personal', 'Business', 'Meeting', 'Payment', 'Festival', 'Birthday', 'Anniversary', 'Travel', 'Health', 'Other'];
   const ALERTS = [[-1, 'No alert'], [0, 'At start time'], [10, '10 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before'], [1440, '1 day before'], [2880, '2 days before'], [10080, '1 week before']];
   // Fixed-date national days, shown if the holiday feed cannot be loaded.
@@ -363,6 +364,12 @@
     if (isAdmin() && S.priv) {
       if (on.events) S.priv.events.forEach(e => eventDates(e, a, b).forEach(d => add(d, { type: 'events', title: e.title, sub: (e.allDay ? 'All day' : FT.time12(e.startTime) + (e.endTime ? ' - ' + FT.time12(e.endTime) : '')) + (e.category ? '  |  ' + e.category : '') + (e.repeat !== 'None' ? '  |  ' + e.repeat : ''), e, time: e.startTime || '' })));
       if (on.notes) S.priv.notes.forEach(n => { if (n.remindAt && !n.archived) add(n.remindAt.slice(0, 10), { type: 'notes', title: n.title || 'Note', sub: n.remindAt.length > 10 ? FT.time12(n.remindAt.slice(11)) : 'Reminder', to: '#/note/' + n.id, time: n.remindAt.slice(11) }); });
+      if (on.projects) (S.priv.projects || []).forEach(pj => {
+        if (pj.status === 'Completed' || pj.status === 'Cancelled') return;
+        if (pj.deadline) add(pj.deadline, { type: 'projects', title: pj.name, sub: 'Project deadline' + (pj.clientName ? '  |  ' + pj.clientName : ''), to: '#/project/' + pj.id });
+        let ms = []; try { ms = JSON.parse(pj.milestones || '[]'); } catch (e) {}
+        ms.forEach(m => { if (m.due && !m.done) add(m.due, { type: 'projects', title: m.t, sub: 'Milestone  |  ' + pj.name, to: '#/project/' + pj.id }); });
+      });
       if (on.invoices) S.priv.invoices.forEach(v => { if (v.dueDate && (v.status === 'Unpaid' || v.status === 'Partly paid')) add(v.dueDate, { type: 'invoices', title: v.number + '  ' + v.clientName, sub: 'Due ' + inr(v.total - v.paid), to: '#/invoice/' + v.id }); });
     }
     Object.values(map).forEach(l => l.sort((x, y) => (Object.keys(CAL_TYPES).indexOf(x.type) - Object.keys(CAL_TYPES).indexOf(y.type)) || String(x.time || '').localeCompare(String(y.time || ''))));
@@ -643,7 +650,7 @@
       const g = groups[d], net = g.reduce((s, t) => s + (t.type === 'Income' ? t.amount : t.type === 'Expense' ? -t.amount : 0), 0);
       return `<div class="sec-title tx-day"><span>${fd(d)}  ·  ${DAYS[pd(d).getDay()].slice(0, 3)}</span><span style="color:${net >= 0 ? 'var(--green)' : 'var(--red)'}">${net >= 0 ? '+' : '-'}${money(Math.abs(net))}</span></div>
         <div class="card"><div class="list">${g.map(t => `<button class="li" data-act="txEdit" data-id="${esc(t.id)}"><div class="pi-ic ${t.type === 'Income' ? 'c-green' : t.type === 'Expense' ? 'c-red' : 'c-blue'}">${ic(CAT_IC[t.category] || 'circle-ellipsis')}</div>
-          <div class="li-main"><b>${esc(t.type === 'Transfer' ? t.account + ' → ' + t.toAccount : t.category)}</b><small>${esc([t.party, t.note].filter(Boolean).join('  |  ') || t.account)}</small></div>
+          <div class="li-main"><b>${esc(t.type === 'Transfer' ? t.account + ' → ' + t.toAccount : t.category)}${t.receiptId ? ' <span class="clip">' + ic('paperclip') + '</span>' : ''}</b><small>${esc([t.party, t.note].filter(Boolean).join('  |  ') || t.account)}</small></div>
           <div class="li-end"><b style="color:${t.type === 'Income' ? 'var(--green)' : t.type === 'Expense' ? 'var(--red)' : 'var(--blue)'}">${t.type === 'Income' ? '+' : t.type === 'Expense' ? '-' : ''}${money(t.amount)}</b><small>${esc(t.method || t.account)}</small></div></button>`).join('')}</div></div>`;
     }).join('');
   }
@@ -685,9 +692,25 @@
       <label class="fl">Method</label><div class="seg wrap" id="txM">${METHODS.map(m => `<button type="button" data-v="${m}" class="${m === t.method ? 'on' : ''}">${m}</button>`).join('')}</div>
       <div class="fld"><label>Note</label><div class="inp"><input id="txN" maxlength="500" value="${esc(t.note)}"></div></div>
       <div class="fld"><label>Tags</label><div class="inp"><input id="txG" maxlength="200" value="${esc(t.tags)}" placeholder="e.g. trip, home"></div></div>
+      <div class="rcpt-row" id="txR"></div>
       <button class="btn primary block lg" id="txSave">${ic('check')} Save</button>
       ${!isNew ? `<div class="btn-grid" style="margin-top:10px"><button class="btn outline" id="txDup">${ic('copy-plus')} Duplicate</button><button class="btn danger" id="txDel">${ic('trash-2')} Delete</button></div>` : ''}`, body => {
-      let type2 = t.type, cat = t.category, method = t.method;
+      let type2 = t.type, cat = t.category, method = t.method, rcpt = t.receiptId || '', rcptNew = '';
+      const drawR = () => {
+        $('#txR', body).innerHTML = rcptNew ? `<img src="${rcptNew}" alt="Receipt"><div><b>Receipt photo ready</b><small>Saved with the entry</small><button type="button" class="link-btn" data-r="drop">${ic('x')} Remove</button></div>`
+          : rcpt ? `<span class="rc-ic">${ic('paperclip')}</span><div><b>Receipt attached</b><button type="button" class="link-btn" data-r="view">${ic('eye')} View</button> <button type="button" class="link-btn" data-r="drop">${ic('x')} Remove</button></div>`
+          : `<label class="btn sm outline">${ic('camera')} Attach receipt photo<input type="file" accept="image/*" id="txFile" hidden></label><small class="muted">Bill, invoice or payment screenshot</small>`;
+        icons();
+        const f = $('#txFile', body);
+        if (f) f.onchange = async e => { const file = e.target.files[0]; if (!file) return; try { rcptNew = await FT.photoData(file); drawR(); } catch (er) { toast(er.message, 'err'); } };
+      };
+      $('#txR', body).onclick = e => { const b = e.target.closest('[data-r]'); if (!b) return; if (b.dataset.r === 'view') FT.viewFile(rcpt, 'Receipt'); else { if (rcptNew) rcptNew = ''; else rcpt = ''; drawR(); } };
+      drawR();
+      const saveR = async () => {
+        if (rcptNew) { const r = await api('saveFile', { kind: 'receipt', refId: t.id || '', name: 'receipt', data: rcptNew }); return r.id; }
+        if (!rcpt && t.receiptId) { try { await api('deleteFile', { id: t.receiptId }, { silent: true }); } catch (e) {} }
+        return rcpt;
+      };
       const drawCats = () => {
         const list = type2 === 'Income' ? c.income : c.expense;
         if (list.indexOf(cat) < 0) cat = type2 === 'Transfer' ? 'Transfer' : '';
@@ -707,7 +730,7 @@
         const it = item();
         if (it.amount <= 0) return toast('Enter the amount', 'err');
         if (type2 !== 'Transfer' && !cat) return toast('Choose a category', 'err');
-        try { await saveItem('txn', Object.assign(it, { id: isNew ? '' : t.id }), 'Saved'); closeSheet(); MS.month = mkey(it.date); viewMoney(); icons(); } catch (e) { toast(e.message, 'err'); }
+        try { it.receiptId = await saveR(); await saveItem('txn', Object.assign(it, { id: isNew ? '' : t.id }), 'Saved'); closeSheet(); MS.month = mkey(it.date); viewMoney(); icons(); } catch (e) { toast(e.message, 'err'); }
       };
       const dup = $('#txDup', body); if (dup) dup.onclick = async () => { try { await saveItem('txn', Object.assign(item(), { id: '', date: today() }), 'Copied to today'); closeSheet(); viewMoney(); icons(); } catch (e) { toast(e.message, 'err'); } };
       const del = $('#txDel', body); if (del) del.onclick = async () => { try { if (await delItem('txn', t.id, 'entry')) { viewMoney(); icons(); } } catch (e) { toast(e.message, 'err'); } };
@@ -869,6 +892,7 @@
     setTop('Invoices', { back: '#/more', sub: brandOf(prof()), actions: [['palette', 'nav:#/invoice-profile']] });
     view(`<section class="hero inv-hero"><div class="hero-label">${ic('receipt-text')} To receive</div><div class="hero-amt">${inr(pending)}</div>
         <div class="hero-sub">FY ${fy[2]}-${String(fy[2] + 1).slice(2)}: billed ${inr(billed)}  |  received ${inr(got)}</div></section>
+      ${FT.workChips ? FT.workChips('invoices') : ''}
       <div class="searchbar">${ic('search')}<input id="iq" type="search" placeholder="Search client, number, item" value="${esc(IS.q)}"></div>
       <div class="fchips">${['All', 'Unpaid', 'Overdue', 'Paid', 'Draft'].map(f => `<button class="fchip ${IS.f === f ? 'on' : ''}" data-act="invF" data-v="${f}">${f}</button>`).join('')}</div>
       <div id="ilist"></div>
@@ -897,6 +921,7 @@
     setTop(v.number, { back: '#/invoices', sub: v.clientName, actions: [['pencil', 'nav:#/invoice-edit/' + v.id]] });
     view(`${brandStrip()}<div class="card inv-sum"><div class="inv-top"><div>${invPill(v)}<h2>${inr(v.total)}</h2><small class="muted">${fd(v.date)}${v.dueDate ? '  ·  due ' + fd(v.dueDate) + ' (' + rel(v.dueDate) + ')' : ''}</small></div>
         ${invDue(v) && v.status !== 'Cancelled' ? `<div class="inv-due"><small>Balance due</small><b>${inr(invDue(v))}</b></div>` : ''}</div>
+        ${v.quoteId || v.recurringId || v.projectId ? `<div class="inv-links">${v.quoteId ? `<a href="#/quote/${esc(v.quoteId)}">${ic('file-text')} From quotation</a>` : ''}${v.recurringId ? `<a href="#/recurring">${ic('repeat')} Recurring</a>` : ''}${v.projectId && P().projects.find(x => x.id === v.projectId) ? `<a href="#/project/${esc(v.projectId)}">${ic('kanban')} ${esc(P().projects.find(x => x.id === v.projectId).name)}</a>` : ''}</div>` : ''}
         <dl class="kv"><div><dt>Client</dt><dd>${esc(v.clientName)}</dd></div>${v.clientCompany ? `<div><dt>Company</dt><dd>${esc(v.clientCompany)}</dd></div>` : ''}${v.clientPhone ? `<div><dt>Phone</dt><dd>${esc(v.clientPhone)}</dd></div>` : ''}${v.clientEmail ? `<div><dt>Email</dt><dd>${esc(v.clientEmail)}</dd></div>` : ''}
           <div><dt>Received</dt><dd>${inr(v.paid)}${v.paidDate ? ' on ' + fd(v.paidDate) : ''}</dd></div><div><dt>Tax</dt><dd>${esc(v.taxMode)}  ${inr(v.tax)}</dd></div></dl>
         <div class="inv-items">${items.map(i => `<div><span>${esc(i.d)}<small>${nf.format(i.q)} ${esc(i.u || '')} × ${inr(i.r)}${v.taxMode !== 'None' && i.t ? '  +' + i.t + '% GST' : ''}</small></span><b>${inr(i.q * i.r)}</b></div>`).join('')}</div></div>
@@ -906,47 +931,63 @@
         <button class="btn wa" data-act="invWa" data-id="${esc(v.id)}">${ic('message-circle')} WhatsApp text</button>
         <button class="btn outline" data-act="invDup" data-id="${esc(v.id)}">${ic('copy-plus')} Duplicate</button>
         <button class="btn outline" data-act="invRem" data-id="${esc(v.id)}">${ic('bell-ring')} Due reminder</button>
+        <button class="btn outline" data-act="recFromInv" data-id="${esc(v.id)}">${ic('repeat')} Make recurring</button>
+        <button class="btn outline" data-act="nav" data-to="#/client/${encodeURIComponent(v.clientName)}">${ic('user-round')} Client statement</button>
         ${v.status === 'Draft' ? `<button class="btn outline" data-act="invFinal" data-id="${esc(v.id)}">${ic('check-check')} Mark final</button>` : ''}
         ${v.status !== 'Cancelled' && v.status !== 'Paid' ? `<button class="btn outline" data-act="invCancel" data-id="${esc(v.id)}">${ic('ban')} Cancel</button>` : ''}
         <button class="btn danger" data-act="invDel" data-id="${esc(v.id)}">${ic('trash-2')} Delete</button>
       </div>`);
   }
 
-  function viewInvoiceEdit(id) {
+  // mode: 'invoice' (default), 'quote', or 'recurring' (edits the template of a recurring invoice).
+  function viewInvoiceEdit(id, mode) {
     if (!adminOnly()) return;
     if (!S.priv) { loading('Invoice'); ensurePriv(true); return; }
-    const pr = prof(), cur = id !== 'new' ? P().invoices.find(x => x.id === id) : null;
+    mode = mode || 'invoice';
+    const isQ = mode === 'quote', isR = mode === 'recurring', word = isQ ? 'quote' : isR ? 'recurring invoice' : 'invoice';
+    const pr = prof();
+    const recur = isR ? P().recurring.find(x => x.id === id) : null;
+    if (isR && !recur && id !== 'new') { setTop('Recurring', { back: '#/recurring' }); view(`<div class="card">${emptyState('repeat', 'Not found', '')}</div>`); return; }
+    const cur = isR ? (recur ? Object.assign({}, JSON.parse(recur.template || '{}'), { id: '' }) : null) : id !== 'new' ? (isQ ? P().quotes : P().invoices).find(x => x.id === id) : null;
     const src = cur || (S.invCopy ? Object.assign({}, S.invCopy) : null); S.invCopy = null;
-    const v = Object.assign({ number: '', date: today(), dueDate: addDays(today(), 7), status: 'Unpaid', clientName: '', clientCompany: '', clientPhone: '', clientEmail: '', clientAddress: '', clientGstin: '',
-      taxMode: pr.gstin ? 'CGST+SGST' : 'None', discountType: 'Rs', discountValue: 0, paid: 0, paidDate: '', notes: '', terms: pr.terms || '' }, src || {});
-    if (src && !cur) { v.number = ''; v.date = today(); v.dueDate = addDays(today(), 7); v.paid = 0; v.paidDate = ''; v.status = 'Unpaid'; }
+    const billTime = S.invBillTime || null; S.invBillTime = null;
+    const afterSave = S.invAfterSave || null; S.invAfterSave = null;
+    const v = Object.assign({ number: '', date: today(), dueDate: addDays(today(), 7), validUntil: addDays(today(), 15), status: isQ ? 'Draft' : 'Unpaid', clientName: '', clientCompany: '', clientPhone: '', clientEmail: '', clientAddress: '', clientGstin: '',
+      taxMode: pr.gstin ? 'CGST+SGST' : 'None', discountType: 'Rs', discountValue: 0, paid: 0, paidDate: '', notes: '', terms: pr.terms || '', projectId: '', quoteId: '', recurringId: '' }, src || {});
+    if (src && !cur) { v.number = ''; v.date = today(); v.dueDate = addDays(today(), 7); v.validUntil = addDays(today(), 15); v.paid = 0; v.paidDate = ''; v.status = isQ ? 'Draft' : 'Unpaid'; if (!isQ && src.docType !== 'quote') v.quoteId = src.quoteId || ''; }
     let items = src ? invItems(src).map(i => Object.assign({}, i)) : [{ d: '', h: '', q: 1, u: '', r: '', t: pr.gstin ? 18 : 0 }];
-    const clients = {}; P().invoices.forEach(x => { clients[x.clientName] = x; });
-    setTop(cur ? 'Edit ' + cur.number : 'New invoice', { back: cur ? '#/invoice/' + cur.id : '#/invoices' });
+    const clients = {}; P().invoices.concat(P().quotes).forEach(x => { clients[x.clientName] = x; });
+    P().clients.forEach(c => { clients[c.name] = { clientName: c.name, clientCompany: c.company, clientPhone: c.phone, clientEmail: c.email, clientAddress: c.address, clientGstin: c.gstin }; });
+    const back = isR ? (recur ? '#/recurring' : '#/recurring') : cur ? (isQ ? '#/quote/' : '#/invoice/') + cur.id : isQ ? '#/quotes' : '#/invoices';
+    setTop(isR ? 'Recurring invoice details' : cur ? 'Edit ' + cur.number : isQ ? 'New quotation' : 'New invoice', { back, sub: isR && recur ? recur.title : v.quoteId && !isQ ? 'From quotation' : '' });
     view(`<div class="form-sec editing"><div class="sec-t">${ic('user')} Bill to</div>
         <div class="fld"><label>Client name <em>*</em></label><div class="inp"><input id="iC" list="iCl" value="${esc(v.clientName)}" maxlength="150"></div><datalist id="iCl">${Object.keys(clients).map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
         <div class="fld"><label>Company</label><div class="inp"><input id="iCo" value="${esc(v.clientCompany)}"></div></div>
         <div class="grid2"><div class="fld"><label>Phone</label><div class="inp"><input id="iPh" type="tel" value="${esc(v.clientPhone)}"></div></div><div class="fld"><label>Email</label><div class="inp"><input id="iEm" type="email" value="${esc(v.clientEmail)}"></div></div></div>
         <div class="fld"><label>Address</label><div class="inp"><textarea id="iAd" rows="2">${esc(v.clientAddress)}</textarea></div></div>
         <div class="fld"><label>Client GSTIN (optional)</label><div class="inp"><input id="iGs" value="${esc(v.clientGstin)}" maxlength="15" autocapitalize="characters"></div></div></div>
-      <div class="form-sec"><div class="sec-t">${ic('hash')} Invoice details</div>
-        <div class="grid2"><div class="fld"><label>Invoice number</label><div class="inp"><input id="iNo" value="${esc(v.number)}" placeholder="Auto: ${esc(pr.prefix || 'INV-')}${today().slice(0, 4)}-001"></div></div><div class="fld"><label>Invoice date</label><div class="inp"><input id="iD" type="date" value="${esc(v.date)}"></div></div></div>
-        <div class="fld"><label>Due date</label><div class="inp"><input id="iDu" type="date" value="${esc(v.dueDate)}"></div><div class="quick" id="iDq">${[0, 7, 15, 30].map(n => `<button type="button" data-v="${n}">${n ? n + ' days' : 'On receipt'}</button>`).join('')}</div></div></div>
+      <div class="form-sec" ${isR ? 'hidden' : ''}><div class="sec-t">${ic('hash')} ${isQ ? 'Quotation' : 'Invoice'} details</div>
+        <div class="grid2"><div class="fld"><label>${isQ ? 'Quote' : 'Invoice'} number</label><div class="inp"><input id="iNo" value="${esc(v.number)}" placeholder="Auto: ${isQ ? 'QT-' : esc(pr.prefix || 'INV-')}${today().slice(0, 4)}-001"></div></div><div class="fld"><label>${isQ ? 'Quote' : 'Invoice'} date</label><div class="inp"><input id="iD" type="date" value="${esc(v.date)}"></div></div></div>
+        <div class="fld"><label>${isQ ? 'Valid until' : 'Due date'}</label><div class="inp"><input id="iDu" type="date" value="${esc(isQ ? v.validUntil : v.dueDate)}"></div><div class="quick" id="iDq">${[0, 7, 15, 30].map(n => `<button type="button" data-v="${n}">${n ? n + ' days' : isQ ? 'Today' : 'On receipt'}</button>`).join('')}</div></div>
+        ${isQ ? `<label class="fl">Status</label><div class="seg wrap" id="iQs">${['Draft', 'Sent', 'Accepted', 'Declined'].map(x => `<button type="button" data-v="${x}" class="${x === v.status ? 'on' : ''}">${x}</button>`).join('')}</div>` : ''}
+        ${P().projects.length ? `<div class="fld"><label>Project (optional)</label><div class="inp"><select id="iPj"><option value="">None</option>${P().projects.map(pj => `<option value="${esc(pj.id)}" ${pj.id === v.projectId ? 'selected' : ''}>${esc(pj.name)}</option>`).join('')}</select></div></div>` : ''}</div>
       <div class="form-sec"><div class="sec-t">${ic('list')} Items / services</div><div id="iItems"></div><button class="btn sm outline" id="iAdd">${ic('plus')} Add item</button></div>
       <div class="form-sec"><div class="sec-t">${ic('percent')} Tax & discount</div>
         <label class="fl">GST</label><div class="seg wrap" id="iTax">${[['None', 'No GST'], ['CGST+SGST', 'CGST + SGST'], ['IGST', 'IGST']].map(t => `<button type="button" data-v="${t[0]}" class="${t[0] === v.taxMode ? 'on' : ''}">${t[1]}</button>`).join('')}</div>
         <div class="grid2"><div class="fld"><label>Discount</label><div class="inp"><input id="iDv" type="number" inputmode="decimal" value="${esc(v.discountValue || '')}" placeholder="0"></div></div>
           <div class="fld"><label>Discount in</label><div class="seg" id="iDt"><button type="button" data-v="Rs" class="${v.discountType !== '%' ? 'on' : ''}">₹</button><button type="button" data-v="%" class="${v.discountType === '%' ? 'on' : ''}">%</button></div></div></div>
         <dl class="res-rows" id="iTot"></dl></div>
-      <div class="form-sec"><div class="sec-t">${ic('badge-indian-rupee')} Payment</div>
+      <div class="form-sec" ${isQ || isR ? 'hidden' : ''}><div class="sec-t">${ic('badge-indian-rupee')} Payment</div>
         <div class="grid2"><div class="fld"><label>Amount received</label><div class="inp has-pre"><span class="pre">₹</span><input id="iPd" type="number" inputmode="decimal" value="${esc(v.paid || '')}" placeholder="0"></div></div><div class="fld"><label>Received on</label><div class="inp"><input id="iPdD" type="date" value="${esc(v.paidDate)}"></div></div></div>
         <div class="check"><input type="checkbox" id="iDraft" ${v.status === 'Draft' ? 'checked' : ''}><label for="iDraft">Save as draft (not sent yet)</label></div></div>
       <div class="form-sec"><div class="sec-t">${ic('sticky-note')} Notes & terms</div>
         <div class="fld"><label>Notes to client</label><div class="inp"><textarea id="iN" rows="2" maxlength="1000">${esc(v.notes)}</textarea></div></div>
         <div class="fld"><label>Terms</label><div class="inp"><textarea id="iTe" rows="2" maxlength="1000">${esc(v.terms)}</textarea></div></div></div>
-      <button class="btn primary block lg" id="iSave">${ic('check')} Save invoice</button>
+      ${billTime ? `<div class="alert info">${ic('timer')}<div>${billTime.length} time entr${billTime.length === 1 ? 'y' : 'ies'} will be marked as billed when you save.</div></div>` : ''}
+      <button class="btn primary block lg" id="iSave">${ic('check')} Save ${word}</button>
       <button class="btn outline block" id="iPrev" style="margin-top:10px">${ic('eye')} Preview PDF</button>`);
-    let taxMode = v.taxMode, dType = v.discountType === '%' ? '%' : 'Rs';
+    let taxMode = v.taxMode, dType = v.discountType === '%' ? '%' : 'Rs', qStatus = v.status;
+    if ($('#iQs')) $('#iQs').onclick = e => { const b = e.target.closest('button'); if (!b) return; qStatus = b.dataset.v; $$('#iQs button').forEach(x => x.classList.toggle('on', x === b)); };
     const drawItems = () => {
       $('#iItems').innerHTML = items.map((it, i) => `<div class="inv-it" data-i="${i}"><div class="inv-it-h"><b>Item ${i + 1}</b>${items.length > 1 ? `<button class="mini danger" data-rm="${i}">${ic('x')}</button>` : ''}</div>
         <div class="fld"><div class="inp"><input data-k="d" value="${esc(it.d)}" placeholder="Description e.g. Website design" maxlength="300"></div></div>
@@ -974,7 +1015,9 @@
     $('#iDv').oninput = totals;
     $('#iDq').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#iDu').value = addDays($('#iD').value || today(), +b.dataset.v); };
     $('#iC').onchange = () => { const c = clients[$('#iC').value]; if (!c) return; [['#iCo', 'clientCompany'], ['#iPh', 'clientPhone'], ['#iEm', 'clientEmail'], ['#iAd', 'clientAddress'], ['#iGs', 'clientGstin']].forEach(([s, k]) => { if (!$(s).value) $(s).value = c[k] || ''; }); };
-    const collect = () => ({ id: cur ? cur.id : '', number: $('#iNo').value.trim(), date: $('#iD').value, dueDate: $('#iDu').value, status: $('#iDraft').checked ? 'Draft' : (cur && cur.status === 'Cancelled' ? 'Cancelled' : 'Unpaid'),
+    const collect = () => ({ id: cur ? cur.id : '', number: $('#iNo').value.trim(), date: $('#iD').value, dueDate: isQ ? '' : $('#iDu').value, validUntil: isQ ? $('#iDu').value : '',
+      status: isQ ? (qStatus === 'Converted' ? 'Converted' : qStatus) : $('#iDraft').checked ? 'Draft' : (cur && cur.status === 'Cancelled' ? 'Cancelled' : 'Unpaid'),
+      projectId: $('#iPj') ? $('#iPj').value : v.projectId || '', quoteId: v.quoteId || '', recurringId: v.recurringId || '', invoiceNo: v.invoiceNo || '',
       clientName: $('#iC').value.trim(), clientCompany: $('#iCo').value.trim(), clientPhone: $('#iPh').value.trim(), clientEmail: $('#iEm').value.trim(), clientAddress: $('#iAd').value.trim(), clientGstin: $('#iGs').value.trim(),
       items: items.map(i => ({ d: String(i.d || '').trim(), h: String(i.h || '').trim(), q: num(i.q), u: String(i.u || '').trim(), r: num(i.r), t: taxMode === 'None' ? 0 : num(i.t) })).filter(i => i.d),
       taxMode, discountType: dType, discountValue: num($('#iDv').value), paid: num($('#iPd').value), paidDate: $('#iPdD').value, notes: $('#iN').value.trim(), terms: $('#iTe').value.trim() });
@@ -982,12 +1025,18 @@
       const it = collect();
       if (!it.clientName) return toast('Enter the client name', 'err');
       if (!it.items.length) return toast('Add at least one item', 'err');
-      if (it.number && P().invoices.some(x => x.number === it.number && x.id !== it.id)) return toast('Invoice number ' + it.number + ' is already used', 'err');
-      try { const r = await saveItem('invoice', it, 'Invoice saved'); location.hash = '#/invoice/' + (cur ? cur.id : r.id); } catch (e) { toast(e.message, 'err'); }
+      if (!isR && it.number && (isQ ? P().quotes : P().invoices).some(x => x.number === it.number && x.id !== it.id)) return toast((isQ ? 'Quote' : 'Invoice') + ' number ' + it.number + ' is already used', 'err');
+      try {
+        if (isR) { await saveItem('recurring', Object.assign({}, recur, { template: it }), 'Recurring invoice updated'); location.hash = '#/recurring'; return; }
+        if (isQ) { const r = await saveItem('quote', it, 'Quotation saved'); location.hash = '#/quote/' + (cur ? cur.id : r.id); return; }
+        const r = await saveItem('invoice', it, 'Invoice saved', billTime && !cur ? { billTime } : null);
+        if (afterSave && !cur) { try { await afterSave(r); } catch (e) { toast(e.message, 'err'); } }
+        location.hash = '#/invoice/' + (cur ? cur.id : r.id);
+      } catch (e) { toast(e.message, 'err'); }
     };
     $('#iPrev').onclick = () => {
       const it = collect(); const t = invTotals(it.items, it.taxMode, it.discountType, it.discountValue);
-      const inv = Object.assign({}, it, t, { number: it.number || 'DRAFT', items: JSON.stringify(it.items), status: it.status === 'Draft' ? 'Draft' : it.paid >= t.total && t.total ? 'Paid' : it.paid ? 'Partly paid' : 'Unpaid' });
+      const inv = Object.assign({}, it, t, { number: it.number || (isQ ? 'QUOTE' : 'DRAFT'), items: JSON.stringify(it.items), docType: isQ ? 'quote' : 'invoice', status: isQ ? it.status : it.status === 'Draft' ? 'Draft' : it.paid >= t.total && t.total ? 'Paid' : it.paid ? 'Partly paid' : 'Unpaid' });
       try { const out = invoicePdf(inv); const u = URL.createObjectURL(out.doc.output('blob')); window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 60000); } catch (e) { toast(e.message, 'err'); }
     };
     drawItems();
@@ -1190,9 +1239,10 @@
     if (p.gstin || p.pan) { doc.setFontSize(8.5); doc.text(safe([p.gstin ? 'GSTIN: ' + p.gstin : '', p.pan ? 'PAN: ' + p.pan : ''].filter(Boolean).join('   ')), hx, yL); yL += 4; }
     // Invoice title block
     doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'bold'); doc.setFontSize(22);
-    doc.text(v.taxMode !== 'None' && p.gstin ? 'TAX INVOICE' : 'INVOICE', W - 14, 20, { align: 'right' });
+    const isQ = v.docType === 'quote';
+    doc.text(isQ ? 'QUOTATION' : v.taxMode !== 'None' && p.gstin ? 'TAX INVOICE' : 'INVOICE', W - 14, 20, { align: 'right' });
     doc.setFontSize(9.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(71, 85, 105);
-    [['Invoice No', v.number], ['Date', fd(v.date)], v.dueDate ? ['Due date', fd(v.dueDate)] : null].filter(Boolean).forEach((r, i) => {
+    (isQ ? [['Quote No', v.number], ['Date', fd(v.date)], v.validUntil ? ['Valid until', fd(v.validUntil)] : null] : [['Invoice No', v.number], ['Date', fd(v.date)], v.dueDate ? ['Due date', fd(v.dueDate)] : null]).filter(Boolean).forEach((r, i) => {
       doc.setFont('helvetica', 'bold'); const vw = doc.getTextWidth(safe(r[1]));
       doc.setTextColor(15, 23, 42); doc.text(safe(r[1]), W - 14, 28 + i * 5.2, { align: 'right' });
       doc.setFont('helvetica', 'normal'); doc.setTextColor(71, 85, 105); doc.text(r[0], W - 14 - Math.max(vw, 28) - 4, 28 + i * 5.2, { align: 'right' });
@@ -1200,14 +1250,14 @@
     let y = Math.max(yL, 46) + 4;
     // Bill to
     doc.setFillColor(...light); doc.roundedRect(14, y, W - 28, 30, 3, 3, 'F');
-    doc.setTextColor(...C); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.text('BILL TO', 19, y + 7);
+    doc.setTextColor(...C); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.text(isQ ? 'QUOTE FOR' : 'BILL TO', 19, y + 7);
     doc.setTextColor(15, 23, 42); doc.setFontSize(12); doc.text(safe(v.clientName), 19, y + 13.5);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(51, 65, 85);
     const bl = [v.clientCompany, v.clientAddress && doc.splitTextToSize(safe(v.clientAddress), 110)[0], [v.clientPhone, v.clientEmail].filter(Boolean).join('   |   '), v.clientGstin ? 'GSTIN: ' + v.clientGstin : ''].filter(Boolean).slice(0, 3);
     bl.forEach((l, i) => doc.text(safe(l), 19, y + 19 + i * 4.4));
     // Status stamp
-    const due = invDue(v);
-    const stamp = v.status === 'Paid' ? ['PAID', [21, 128, 61]] : v.status === 'Draft' ? ['DRAFT', [100, 116, 139]] : v.status === 'Cancelled' ? ['CANCELLED', [220, 38, 38]] : ['BALANCE ' + rs(due), C];
+    const due = isQ ? 0 : invDue(v);
+    const stamp = isQ ? [v.status === 'Accepted' || v.status === 'Converted' ? 'ACCEPTED' : v.status === 'Declined' ? 'DECLINED' : 'ESTIMATE', v.status === 'Declined' ? [220, 38, 38] : C] : v.status === 'Paid' ? ['PAID', [21, 128, 61]] : v.status === 'Draft' ? ['DRAFT', [100, 116, 139]] : v.status === 'Cancelled' ? ['CANCELLED', [220, 38, 38]] : ['BALANCE ' + rs(due), C];
     doc.setDrawColor(...stamp[1]); doc.setTextColor(...stamp[1]); doc.setLineWidth(0.6); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
     const sw = doc.getTextWidth(stamp[0]) + 8; doc.roundedRect(W - 19 - sw, y + 9, sw, 9, 2, 2, 'S'); doc.text(stamp[0], W - 19 - sw / 2, y + 15, { align: 'center' });
     y += 36;
@@ -1250,7 +1300,7 @@
     // Payment details + QR
     const upi = p.upi || set().UPI_ID;
     const bank = [p.bankName ? 'Bank: ' + p.bankName : '', p.accountName ? 'Name: ' + p.accountName : '', p.accountNo ? 'A/c No: ' + p.accountNo : '', p.ifsc ? 'IFSC: ' + p.ifsc : '', upi ? 'UPI: ' + upi : ''].filter(Boolean);
-    if (bank.length || (upi && p.showQr !== false && due > 0)) {
+    if (!isQ && (bank.length || (upi && p.showQr !== false && due > 0))) {
       if (y > H - 70) { doc.addPage(); y = 20; }
       doc.setDrawColor(226, 232, 240); doc.setLineWidth(0.3); doc.roundedRect(14, y, W - 28, 38, 3, 3, 'S');
       doc.setTextColor(...C); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.text('PAYMENT DETAILS', 19, y + 7);
@@ -1292,8 +1342,8 @@
       doc.text('Thank you for your business!', 14, H - 3.5);
       doc.text(safe([p.phone, p.email].filter(Boolean).join('  |  ')) + (pages > 1 ? '    Page ' + i + ' of ' + pages : ''), W - 14, H - 3.5, { align: 'right' });
     }
-    const fname = `Invoice_${String(v.number).replace(/[^\w-]+/g, '_')}_${String(v.clientName).replace(/[^\w]+/g, '_').slice(0, 20)}.pdf`;
-    return { doc, filename: fname, text: invText(v), phone: v.clientPhone, email: v.clientEmail, fromName: brand, subject: 'Invoice ' + v.number + ' from ' + brand };
+    const fname = `${isQ ? 'Quotation' : 'Invoice'}_${String(v.number).replace(/[^\w-]+/g, '_')}_${String(v.clientName).replace(/[^\w]+/g, '_').slice(0, 20)}.pdf`;
+    return { doc, filename: fname, text: isQ ? quoteText(v) : invText(v), phone: v.clientPhone, email: v.clientEmail, fromName: brand, subject: (isQ ? 'Quotation ' : 'Invoice ') + v.number + ' from ' + brand };
   }
 
   function invText(v) {
@@ -1302,6 +1352,13 @@
       (v.dueDate && due ? `\nDue date: ${fd(v.dueDate)}` : '') + (due && upi ? `\n\nPay by UPI: ${upi}` : '') + `\n\nThank you,\n${p.name}` + (p.brand && p.brand.trim() !== p.name ? `\n${p.brand.trim()}` : '') + (p.phone ? `\n${p.phone}` : '');
   }
 
+  function quoteText(v) {
+    const p = prof();
+    return `Dear ${v.clientName},\n\nPlease find quotation ${v.number} dated ${fd(v.date)}.\nTotal: ${inr(v.total)}` + (v.validUntil ? `\nValid until: ${fd(v.validUntil)}` : '') +
+      `\n\nReply to confirm and we will get started.\n\nThank you,\n${p.name}` + (p.brand && p.brand.trim() !== p.name ? `\n${p.brand.trim()}` : '') + (p.phone ? `\n${p.phone}` : '');
+  }
+  // Shared with js/work.js (quotes, clients, projects, time, recurring).
+  FT.inv = { P, prof, brandOf, invItems, invTotals, invoicePdf, invDue, invOver, invPill, invText, quoteText, saveItem, delItem, ensurePriv, loading, adminOnly, num, words, hexRgb, validHex, viewInvoiceEdit };
   const invById = el => P().invoices.find(x => x.id === el.dataset.id);
   FT.act({
     invF: el => { IS.f = el.dataset.v; $$('.fchips .fchip').forEach(b => b.classList.toggle('on', b === el)); renderInv(); },

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "FinTrack - Finance Manager",
   "short_name": "FinTrack",
-  "description": "Interest and daily finance collection manager with UPI collect, calendar, notes, personal money and invoices",
+  "description": "Interest and daily finance collection manager with UPI collect, voice entry, calendar, notes, personal money, invoices, quotations and projects",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
@@ -17,9 +17,9 @@
     { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
-    { "name": "UPI collect", "short_name": "UPI QR", "url": "./index.html#/upi", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
-    { "name": "New loan", "url": "./index.html#/new", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Calendar", "url": "./index.html#/calendar", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Calculator", "url": "./index.html#/calc/basic", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Record payment", "short_name": "Payment", "description": "Quick payment entry", "url": "./index.html#/quickpay", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Voice payment", "short_name": "Voice", "description": "Say: Ramesh paid 2000 cash", "url": "./index.html#/quickpay/voice", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Today's dues", "short_name": "Dues", "url": "./index.html#/reminders", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
+    { "name": "UPI collect", "short_name": "UPI QR", "url": "./index.html#/upi", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] }
   ]
 }

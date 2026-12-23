@@ -16,7 +16,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/styles.css">
   <script>
-    (function () { try { var t = JSON.parse(localStorage.getItem('ft_theme')); if (t) document.documentElement.dataset.theme = t; } catch (e) {} })();
+    (function () { try { var t = JSON.parse(localStorage.getItem('ft_theme')), l = JSON.parse(localStorage.getItem('ft_look')) || {}; if (t) document.documentElement.dataset.theme = t;
+      if (l.size === 'large') document.documentElement.classList.add('ts-l'); if (l.size === 'xl') document.documentElement.classList.add('ts-xl'); } catch (e) {} })();
   </script>
 </head>
 <body>
@@ -46,6 +47,8 @@
   <script src="js/pdf.js"></script>
   <script src="js/tools.js"></script>
   <script src="js/personal.js"></script>
+  <script src="js/extras.js"></script>
+  <script src="js/work.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

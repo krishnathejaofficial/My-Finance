@@ -1,7 +1,7 @@
 /* =====================================================================
  * FinTrack - Interest & Finance Collection Manager
  * Backend : Google Apps Script (bound to a Google Sheet)
- * Version : 1.2.0
+ * Version : 1.3.0
  *
  * HOW TO INSTALL (short version - full steps in README.md)
  *  1. Create a blank Google Sheet (any name).
@@ -17,8 +17,8 @@
  * ===================================================================== */
 
 const APP_NAME = 'FinTrack';
-const APP_VERSION = '1.2.1';
-const SETUP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
+const SETUP_VERSION = '1.3.0';
 const DEFAULT_PASSWORD = 'admin@123';
 const SESSION_HOURS = 12;
 const REMEMBER_DAYS = 30;
@@ -30,7 +30,8 @@ const HASH_ROUNDS = 400;
 const SH = {
   C: 'Customers', P: 'Payments', K: 'Capital', R: 'Reminders',
   S: 'Settings', D: 'Dashboard', L: 'Activity Log', B: 'Bin',
-  N: 'Notes', E: 'Events', M: 'My Money', I: 'Invoices', X: 'Private'
+  N: 'Notes', E: 'Events', M: 'My Money', I: 'Invoices', X: 'Private',
+  Q: 'Quotes', CL: 'Clients', PJ: 'Projects', T: 'Time Log', RC: 'Recurring', F: 'Files'
 };
 const LANGS = ['English', 'Telugu', 'Hindi', 'Tamil'];
 const LANG_SUFFIX = { English: '', Telugu: '_TE', Hindi: '_HI', Tamil: '_TA' };
@@ -45,7 +46,8 @@ const COLORS = {
 const TAB_COLORS = {
   Dashboard: '#0F5C4D', Customers: '#1967D2', Payments: '#137333', Capital: '#7B1FA2',
   Reminders: '#E37400', Settings: '#5F6368', 'Activity Log': '#9AA0A6', Bin: '#B3261E',
-  Notes: '#F9AB00', Events: '#C2185B', 'My Money': '#00897B', Invoices: '#3949AB', Private: '#455A64'
+  Notes: '#F9AB00', Events: '#C2185B', 'My Money': '#00897B', Invoices: '#3949AB', Private: '#455A64',
+  Quotes: '#5E35B1', Clients: '#0277BD', Projects: '#EF6C00', 'Time Log': '#6D4C41', Recurring: '#00838F', Files: '#78909C'
 };
 
 const MONEY_FMT = '[>=10000000]"₹"##\\,##\\,##\\,##0;[>=100000]"₹"##\\,##\\,##0;"₹"##,##0';
@@ -90,7 +92,9 @@ const SCHEMA = {
     ['createdAt', 'Created At', 'datetime', 145],
     ['updatedAt', 'Updated At', 'datetime', 145],
     ['location', 'Location', 'text', 200],
-    ['language', 'Language', 'text', 90]
+    ['language', 'Language', 'text', 90],
+    ['lateFee', 'Late Fee', 'money', 105],
+    ['lateFeeOff', 'No Late Fee', 'bool', 90]
   ],
   Payments: [
     ['id', 'Payment ID', 'text', 100],
@@ -181,7 +185,8 @@ const SCHEMA = {
     ['note', 'Note', 'text', 240],
     ['tags', 'Tags', 'text', 130],
     ['createdAt', 'Created At', 'datetime', 145],
-    ['updatedAt', 'Updated At', 'datetime', 145]
+    ['updatedAt', 'Updated At', 'datetime', 145],
+    ['receiptId', 'Receipt File', 'text', 100]
   ],
   Invoices: [
     ['id', 'Record ID', 'text', 90],
@@ -208,7 +213,104 @@ const SCHEMA = {
     ['notes', 'Notes', 'text', 220],
     ['terms', 'Terms', 'text', 220],
     ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145],
+    ['projectId', 'Project', 'text', 90],
+    ['quoteId', 'From Quote', 'text', 90],
+    ['recurringId', 'Recurring', 'text', 90]
+  ],
+  Quotes: [
+    ['id', 'Record ID', 'text', 90],
+    ['number', 'Quote No', 'text', 120],
+    ['date', 'Quote Date', 'date', 110],
+    ['validUntil', 'Valid Until', 'date', 110],
+    ['status', 'Status', 'text', 95],
+    ['clientName', 'Client', 'text', 170],
+    ['clientCompany', 'Company', 'text', 160],
+    ['clientPhone', 'Phone', 'text', 115],
+    ['clientEmail', 'Email', 'text', 170],
+    ['clientAddress', 'Address', 'text', 220],
+    ['clientGstin', 'Client GSTIN', 'text', 130],
+    ['items', 'Items (JSON)', 'text', 220],
+    ['taxMode', 'Tax Mode', 'text', 100],
+    ['discountType', 'Discount Type', 'text', 90],
+    ['discountValue', 'Discount Value', 'num', 100],
+    ['subtotal', 'Subtotal', 'money', 115],
+    ['discount', 'Discount', 'money', 105],
+    ['tax', 'Tax', 'money', 105],
+    ['total', 'Total', 'money', 120],
+    ['notes', 'Notes', 'text', 220],
+    ['terms', 'Terms', 'text', 220],
+    ['invoiceNo', 'Invoice No', 'text', 120],
+    ['projectId', 'Project', 'text', 90],
+    ['createdAt', 'Created At', 'datetime', 145],
     ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Clients: [
+    ['id', 'Client ID', 'text', 90],
+    ['name', 'Name', 'text', 170],
+    ['company', 'Company', 'text', 170],
+    ['phone', 'Phone', 'text', 115],
+    ['email', 'Email', 'text', 180],
+    ['address', 'Address', 'text', 240],
+    ['gstin', 'GSTIN', 'text', 130],
+    ['notes', 'Notes', 'text', 240],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Projects: [
+    ['id', 'Project ID', 'text', 90],
+    ['name', 'Project', 'text', 200],
+    ['clientName', 'Client', 'text', 170],
+    ['status', 'Status', 'text', 95],
+    ['startDate', 'Start', 'date', 110],
+    ['deadline', 'Deadline', 'date', 110],
+    ['billing', 'Billing', 'text', 85],
+    ['budget', 'Budget', 'money', 115],
+    ['hourlyRate', 'Hourly Rate', 'money', 105],
+    ['milestones', 'Milestones (JSON)', 'text', 260],
+    ['notes', 'Notes', 'text', 240],
+    ['color', 'Colour', 'text', 80],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  'Time Log': [
+    ['id', 'Entry ID', 'text', 95],
+    ['projectId', 'Project', 'text', 90],
+    ['date', 'Date', 'date', 110],
+    ['minutes', 'Minutes', 'int', 85],
+    ['description', 'Work Done', 'text', 280],
+    ['rate', 'Rate / Hour', 'money', 105],
+    ['billable', 'Billable', 'bool', 80],
+    ['invoiceId', 'Invoice', 'text', 95],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Recurring: [
+    ['id', 'Recurring ID', 'text', 95],
+    ['title', 'Title', 'text', 200],
+    ['clientName', 'Client', 'text', 170],
+    ['frequency', 'Every', 'text', 90],
+    ['nextDate', 'Next Invoice', 'date', 110],
+    ['endDate', 'End Date', 'date', 110],
+    ['active', 'Active', 'bool', 75],
+    ['autoEmail', 'Auto Email', 'bool', 85],
+    ['dueDays', 'Due In (days)', 'int', 90],
+    ['template', 'Invoice Template (JSON)', 'text', 300],
+    ['lastNumber', 'Last Invoice', 'text', 120],
+    ['count', 'Invoices Made', 'int', 95],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Files: [
+    ['id', 'File ID', 'text', 95],
+    ['kind', 'Kind', 'text', 90],
+    ['refId', 'For Record', 'text', 100],
+    ['name', 'Name', 'text', 160],
+    ['mime', 'Type', 'text', 95],
+    ['size', 'Size (chars)', 'int', 95],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['data1', 'Data 1', 'text', 60], ['data2', 'Data 2', 'text', 60], ['data3', 'Data 3', 'text', 60],
+    ['data4', 'Data 4', 'text', 60], ['data5', 'Data 5', 'text', 60], ['data6', 'Data 6', 'text', 60]
   ],
   Private: [
     ['id', 'Key', 'text', 160],
@@ -235,6 +337,15 @@ const DEFAULT_SETTINGS = [
   ['UPI_NAME', '', 'Payee name shown inside UPI apps'],
   ['DEFAULT_RATE', '2', 'Default interest rate (% per month) for new loans'],
   ['REMINDER_DAYS', '2', 'Show upcoming dues within these many days'],
+  ['LATE_FEE', 'No', 'Yes / No - add a late fee to overdue loans automatically'],
+  ['LATE_FEE_TYPE', 'Percent', 'Percent (% a month on the overdue amount) or Fixed (Rs. per late installment)'],
+  ['LATE_FEE_VALUE', '2', 'Late fee: % a month (Percent) or Rs. per late installment (Fixed)'],
+  ['LATE_FEE_GRACE', '3', 'Days after the due date before a late fee starts'],
+  ['LATE_FEE_CAP', '', 'Maximum late fee per loan in Rs. (blank = no limit)'],
+  ['LATE_FEE_FROM', '', 'Late fees count only from this date (set when the late fee is switched on)'],
+  ['AGREEMENT_TERMS',
+    '1. The borrower has received the loan amount in full on the loan date.\n2. The borrower will repay the total amount in the installments and on the dates shown in the schedule.\n3. Every payment is recorded with date and time, and the borrower can check the balance at any time using the statement link.\n4. The borrower may repay the balance early at any time.\n5. {late_fee_clause}\n6. If the borrower does not pay, the lender may recover the balance from the borrower or the guarantor as allowed by law.\n7. The borrower confirms that the details given are true and that they have read and understood this agreement.',
+    'Loan agreement terms ({late_fee_clause} is replaced with the late fee rule)'],
   ['PUBLIC_URL', '', 'Your website address, e.g. https://myfinance.vercel.app (used in payment links)'],
   ['DIGEST_EMAIL', '', 'Daily due summary is emailed here (blank = script owner)'],
   ['DAILY_DIGEST', 'Yes', 'Yes / No - send daily due summary email at 8 AM'],
@@ -350,7 +461,12 @@ const ACTIONS = {
   getPrivate:       { role: 'admin', fn: function () { return packPriv_(); } },
   saveItem:         { role: 'admin', fn: saveItem_, priv: true },
   deleteItem:       { role: 'admin', fn: deleteItem_, priv: true },
-  savePrivate:      { role: 'admin', fn: savePrivate_, priv: true }
+  savePrivate:      { role: 'admin', fn: savePrivate_, priv: true },
+  runRecurring:     { role: 'admin', fn: function () { return runRecurring_(); }, priv: true },
+  saveFile:         { role: 'admin', fn: saveFile_, lock: true },
+  getFile:          { role: 'admin', fn: getFile_ },
+  listFiles:        { role: 'admin', fn: listFiles_ },
+  deleteFile:       { role: 'admin', fn: deleteFile_, lock: true }
 };
 
 function route_(req) {
@@ -365,12 +481,13 @@ function route_(req) {
   if (def.role === 'admin' && sess.role !== 'admin') throw err_('Only the admin can do this.', 'FORBIDDEN');
   const ctx = { role: sess.role, token: req.token };
 
-  if (!def.write && !def.priv) return def.fn(req, ctx);
+  if (!def.write && !def.priv && !def.lock) return def.fn(req, ctx);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     const result = def.fn(req, ctx);
+    if (def.lock) return result;
     // Personal records (notes, events, money, invoices) only return the private pack.
     if (def.priv) return { result: result, priv: packPriv_() };
     const db = loadDb_();
@@ -448,12 +565,12 @@ function setupSheets_() {
   try { ss.setSpreadsheetTimeZone(tz_()); } catch (e) {}
   try { ss.setSpreadsheetLocale('en_IN'); } catch (e) {}
 
-  [SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.X, SH.B, SH.L].forEach(function (n) { formatTable_(ss, n); });
+  [SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.Q, SH.CL, SH.PJ, SH.T, SH.RC, SH.F, SH.X, SH.B, SH.L].forEach(function (n) { formatTable_(ss, n); });
   setupSettings_(ss);
   setupDashboard_(ss);
 
   try {
-    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.S, SH.X, SH.B, SH.L].forEach(function (n, i) {
+    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.Q, SH.CL, SH.PJ, SH.T, SH.RC, SH.S, SH.F, SH.X, SH.B, SH.L].forEach(function (n, i) {
       const s = ss.getSheetByName(n);
       if (s) { ss.setActiveSheet(s); ss.moveActiveSheet(i + 1); }
     });
@@ -540,6 +657,9 @@ function formatTable_(ss, name) {
     rules.push(cf_(tp, 'Event', COLORS.blue, COLORS.blueText));
     rules.push(cf_(tp, 'Money', COLORS.green, COLORS.greenText));
     rules.push(cf_(tp, 'Invoice', COLORS.blue, COLORS.blueText));
+    rules.push(cf_(tp, 'Quote', COLORS.blue, COLORS.blueText));
+    rules.push(cf_(tp, 'Project', COLORS.amber, COLORS.amberText));
+    rules.push(cf_(tp, 'Client', COLORS.green, COLORS.greenText));
   }
   if (name === SH.M) {
     const tp = sh.getRange(2, colIdx_(SH.M, 'type'), rows - 1, 1);
@@ -563,6 +683,29 @@ function formatTable_(ss, name) {
   }
   if (name === SH.X) {
     sh.getRange(2, 1, rows - 1, 1).setFontWeight('bold');
+  }
+  if (name === SH.Q) {
+    const st = sh.getRange(2, colIdx_(SH.Q, 'status'), rows - 1, 1);
+    rules.push(cf_(st, 'Accepted', COLORS.green, COLORS.greenText));
+    rules.push(cf_(st, 'Converted', COLORS.blue, COLORS.blueText));
+    rules.push(cf_(st, 'Sent', COLORS.amber, COLORS.amberText));
+    rules.push(cf_(st, 'Declined', COLORS.red, COLORS.redText));
+    rules.push(cf_(st, 'Draft', COLORS.grey, '#5F6368'));
+    sh.getRange(2, colIdx_(SH.Q, 'number'), rows - 1, 1).setFontWeight('bold');
+  }
+  if (name === SH.PJ) {
+    const st = sh.getRange(2, colIdx_(SH.PJ, 'status'), rows - 1, 1);
+    rules.push(cf_(st, 'Active', COLORS.blue, COLORS.blueText));
+    rules.push(cf_(st, 'Completed', COLORS.green, COLORS.greenText));
+    rules.push(cf_(st, 'On hold', COLORS.amber, COLORS.amberText));
+    rules.push(cf_(st, 'Cancelled', COLORS.red, COLORS.redText));
+    sh.getRange(2, colIdx_(SH.PJ, 'name'), rows - 1, 1).setFontWeight('bold');
+  }
+  if (name === SH.CL) sh.getRange(2, colIdx_(SH.CL, 'name'), rows - 1, 1).setFontWeight('bold');
+  if (name === SH.F) { try { sh.hideColumns(colIdx_(SH.F, 'data1'), 6); } catch (e) {} }
+  if (name === SH.C) {
+    const lf = sh.getRange(2, colIdx_(SH.C, 'lateFee'), rows - 1, 1);
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setFontColor(COLORS.amberText).setBold(true).setRanges([lf]).build());
   }
   sh.setConditionalFormatRules(rules);
   return sh;
@@ -644,15 +787,17 @@ function setupDashboard_(ss) {
   ];
   const right = [
     ['Interest Expected', '=SUM(' + C('interest') + ')'],
-    ['Interest Earned', '=SUMPRODUCT(ARRAYFORMULA(IFERROR(' + C('totalPaid') + '*' + C('interest') + '/' + C('totalPayable') + ',0)))'],
+    ['Interest Earned', '=SUMPRODUCT(ARRAYFORMULA(IFERROR(IF(' + C('totalPaid') + '>' + C('totalPayable') + ',' + C('totalPayable') + ',' + C('totalPaid') + ')*' + C('interest') + '/' + C('totalPayable') + ',0)))'],
     ['Interest Pending', '=F5-F6'],
     ['Cash In Hand', '=C5-C6+C9'],
     ["Today's Collection", '=SUMIF(' + P('date') + ',TODAY(),' + P('amount') + ')'],
     ["This Month's Collection", '=SUMIFS(' + P('amount') + ',' + P('date') + ',">="&(EOMONTH(TODAY(),-1)+1),' + P('date') + ',"<="&EOMONTH(TODAY(),0))'],
-    ['Collection Rate', '=IFERROR(C9/C8,0)']
+    ['Collection Rate', '=IFERROR(C9/C8,0)'],
+    ['Late Fees Collected', '=SUMPRODUCT(ARRAYFORMULA(IF(' + C('totalPaid') + '>' + C('totalPayable') + ',' + C('totalPaid') + '-' + C('totalPayable') + ',0)))']
   ];
   left.forEach(function (m, i) { metric_(sh, 5 + i, 2, m[0], m[1], MONEY_FMT); });
   right.forEach(function (m, i) { metric_(sh, 5 + i, 5, m[0], m[1], i === 6 ? '0.0%' : MONEY_FMT); });
+  sh.getRange('F12').setFontColor(COLORS.amberText);
   sh.getRange('C11').setFontColor(COLORS.redText);
   sh.getRange('C10').setFontColor('#B3261E');
   sh.getRange('F6').setFontColor(COLORS.greenText);
@@ -1071,6 +1216,12 @@ function saveSettings_(req, ctx) {
     if (upi && !/^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z0-9.\-]{2,64}$/.test(upi)) throw err_('UPI ID looks invalid. Example: yourname@okaxis');
   }
   if (input.PUBLIC_URL && !/^https?:\/\//i.test(String(input.PUBLIC_URL))) throw err_('Website URL must start with https://');
+  // Turning the late fee on never charges for the past: fees count from today.
+  if (keys.indexOf('LATE_FEE') >= 0 && yes_(input.LATE_FEE) && !yes_(readSettings_().LATE_FEE)) {
+    input.LATE_FEE_FROM = fmtDate_(new Date());
+    if (keys.indexOf('LATE_FEE_FROM') < 0) keys.push('LATE_FEE_FROM');
+  }
+  if (keys.indexOf('LATE_FEE_VALUE') >= 0 && (num_(input.LATE_FEE_VALUE) < 0 || num_(input.LATE_FEE_VALUE) > 100000)) throw err_('Late fee value looks wrong.');
 
   const sh = sheet_(SH.S);
   const last = sh.getLastRow();
@@ -1116,18 +1267,73 @@ function schedule_(c) {
   return out;
 }
 
-function computeLoan_(c, pays, today) {
+/* Late fee settings, read once per request. */
+function lateCfg_(s) {
+  s = s || readSettings_();
+  return {
+    on: yes_(s.LATE_FEE), fixed: /^fixed$/i.test(String(s.LATE_FEE_TYPE || '').trim()),
+    value: Math.max(0, num_(s.LATE_FEE_VALUE)), grace: Math.max(0, Math.round(num_(s.LATE_FEE_GRACE))),
+    cap: Math.max(0, num_(s.LATE_FEE_CAP)), from: /^\d{4}-\d{2}-\d{2}$/.test(String(s.LATE_FEE_FROM || '')) ? String(s.LATE_FEE_FROM) : ''
+  };
+}
+
+function dayNum_(ymd) { const d = parseDate_(ymd); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); }
+
+/* Late fee for one loan. Payments clear installments in order; an installment that is still
+ * unpaid after the grace days is charged either a fixed fee once, or a % a month on its unpaid
+ * part for each day it stays unpaid. Only days on or after LATE_FEE_FROM count.
+ * The website has the same formula (js/app.js lateFee). */
+function lateFee_(c, paysAsc, today, cfg) {
+  if (!cfg || !cfg.on || !cfg.value || c.lateFeeOff || !cfg.from) return 0;
+  const total = round2_(c.totalPayable), sched = schedule_(c), n = sched.length;
+  if (!n || total <= 0) return 0;
+  const inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
+  const expBy = function (k) { return k >= n ? total : Math.min(total, k * inst); };
+  const pts = []; let cum = 0;
+  paysAsc.forEach(function (p) { cum = round2_(cum + (Number(p.amount) || 0)); pts.push({ d: dayNum_(p.date), cum: cum }); });
+  const cumAt = function (day) { let v = 0; for (let i = 0; i < pts.length && pts[i].d <= day; i++) v = pts[i].cum; return v; };
+  const tDay = dayNum_(today), fromDay = dayNum_(cfg.from);
+  let fee = 0;
+  for (let k = 1; k <= n; k++) {
+    const start = Math.max(dayNum_(sched[k - 1]) + cfg.grace + 1, fromDay);
+    if (start > tDay) continue;
+    const need = expBy(k), amt = need - expBy(k - 1);
+    if (amt <= 0) continue;
+    if (cfg.fixed) {
+      let cleared = null;
+      for (let i = 0; i < pts.length; i++) if (pts[i].cum + 0.005 >= need) { cleared = pts[i].d; break; }
+      if (cleared === null || cleared >= start) fee += cfg.value;
+      continue;
+    }
+    // Percent: walk day ranges between payments from start to today (inclusive).
+    let day = start;
+    const marks = pts.filter(function (x) { return x.d > start && x.d <= tDay; }).map(function (x) { return x.d; });
+    marks.push(tDay + 1);
+    marks.forEach(function (m) {
+      if (m <= day) return;
+      const unpaid = Math.max(0, Math.min(amt, need - cumAt(day)));
+      fee += unpaid * cfg.value / 100 / 30 * (m - day);
+      day = m;
+    });
+  }
+  if (cfg.cap > 0) fee = Math.min(fee, cfg.cap);
+  return Math.round(fee);
+}
+
+function computeLoan_(c, pays, today, cfg) {
   const total = round2_(c.totalPayable);
   let paid = 0, last = '';
   pays.forEach(function (p) { paid += Number(p.amount) || 0; if (p.date > last) last = p.date; });
   paid = round2_(paid);
-  const balance = Math.max(0, round2_(total - paid));
+  const fee = lateFee_(c, pays, today, cfg);
+  const feeOut = Math.max(0, round2_(fee - Math.max(0, paid - total)));
+  const balance = Math.max(0, round2_(total + fee - paid));
   const sched = schedule_(c);
   const n = sched.length || 1;
   const inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
   const expBy = function (k) { return k >= n ? total : Math.min(total, k * inst); };
   const pastCount = sched.filter(function (d) { return d < today; }).length;
-  let overdue = balance > 0 ? Math.max(0, round2_(expBy(pastCount) - paid)) : 0;
+  let overdue = balance > 0 ? Math.max(0, round2_(expBy(pastCount) - paid)) + feeOut : 0;
   if (overdue < 1) overdue = 0;
   let paidInst = 0;
   for (let k = 1; k <= n; k++) { if (paid + 0.005 >= expBy(k)) paidInst = k; else break; }
@@ -1136,7 +1342,7 @@ function computeLoan_(c, pays, today) {
   if (total > 0 && balance <= 0) status = 'Completed';
   else if (overdue > 0) status = 'Overdue';
   else if (nextDue && nextDue === today) status = 'Due Today';
-  return { totalPaid: paid, balance: balance, paidInstallments: paidInst, nextDueDate: nextDue, overdueAmount: overdue, lastPaymentDate: last, status: status };
+  return { totalPaid: paid, balance: balance, paidInstallments: paidInst, nextDueDate: nextDue, overdueAmount: overdue, lastPaymentDate: last, status: status, lateFee: fee };
 }
 
 function cmpPay_(a, b) {
@@ -1166,12 +1372,13 @@ function loadDb_() {
   const customers = readTable_(SH.C), payments = readTable_(SH.P);
   const capital = readTable_(SH.K), reminders = readTable_(SH.R);
   const today = fmtDate_(new Date());
+  const cfg = lateCfg_();
   const byCust = {};
   payments.forEach(function (p) { (byCust[p.customerId] = byCust[p.customerId] || []).push(p); });
   let dirty = false, paymentsDirty = false;
   customers.forEach(function (c) {
     const list = (byCust[c.id] || []).sort(cmpPay_);
-    const d = computeLoan_(c, list, today);
+    const d = computeLoan_(c, list, today, cfg);
     let run = round2_(c.totalPayable);
     list.forEach(function (p) {
       run = round2_(run - p.amount);
@@ -1181,6 +1388,7 @@ function loadDb_() {
     DERIVED.forEach(function (k) {
       if (String(c[k]) !== String(d[k])) { c[k] = d[k]; dirty = true; }
     });
+    if (round2_(c.lateFee) !== d.lateFee) { c.lateFee = d.lateFee; c._feeDirty = true; dirty = true; }
   });
   return { customers: customers, payments: payments, capital: capital, reminders: reminders, today: today, dirty: dirty, paymentsDirty: paymentsDirty };
 }
@@ -1195,6 +1403,11 @@ function writeDerived_(db) {
         vals[c._row - 2] = DERIVED.map(function (k) { return toCell_(c[k], typeOf_(SH.C, k)); });
       });
       rng.setValues(vals);
+      if (db.customers.some(function (c) { return c._feeDirty; })) {
+        const fr = sh.getRange(2, colIdx_(SH.C, 'lateFee'), last - 1, 1), fv = fr.getValues();
+        db.customers.forEach(function (c) { if (c._feeDirty) { fv[c._row - 2] = [round2_(c.lateFee)]; c._feeDirty = false; } });
+        fr.setValues(fv);
+      }
     }
     db.dirty = false;
   }
@@ -1282,7 +1495,8 @@ function saveCustomer_(req, ctx) {
     installments: installments, installmentAmount: instAmt, skipSundays: frequency === 'Daily' && !!c.skipSundays,
     startDate: startDate, firstDueDate: firstDueDate,
     reminder: c.reminder !== false, notes: clean_(c.notes, 1000), updatedAt: new Date(),
-    location: clean_(c.location, 500), language: LANGS.indexOf(c.language) >= 0 ? c.language : 'English'
+    location: clean_(c.location, 500), language: LANGS.indexOf(c.language) >= 0 ? c.language : 'English',
+    lateFeeOff: !!c.lateFeeOff
   };
   const sched = schedule_(rec);
   rec.finalDueDate = sched[sched.length - 1] || firstDueDate;
@@ -1564,7 +1778,7 @@ function publicStatement_(id, key) {
     .map(function (p) { return { date: p.date, time: p.time, day: p.day, amount: p.amount, mode: p.mode, balanceAfter: p.balanceAfter }; });
   const pick = ['id', 'name', 'loanType', 'principal', 'interest', 'totalPayable', 'totalPaid', 'balance', 'installmentAmount',
     'frequency', 'installments', 'paidInstallments', 'startDate', 'firstDueDate', 'finalDueDate', 'nextDueDate',
-    'overdueAmount', 'status', 'skipSundays'];
+    'overdueAmount', 'status', 'skipSundays', 'lateFee'];
   const cust = {};
   pick.forEach(function (k) { cust[k] = c[k]; });
   return {
@@ -1615,6 +1829,7 @@ function dailyJob() {
   const s = readSettings_();
   if (yes_(s.DAILY_DIGEST)) sendDigest_(db, s);
   if (yes_(s.EMAIL_CUSTOMERS)) emailCustomers_(db, s);
+  try { runRecurring_(); } catch (e) { log_('system', 'Recurring invoices failed', msg_(e)); }
   cleanSessions_();
   purgeExpiredBin_();
 }
@@ -1714,7 +1929,8 @@ function emailCustomers_(db, s) {
     const body = fill_(s['TPL_REMINDER' + (LANG_SUFFIX[c.language] || '')] || s.TPL_REMINDER, {
       name: c.name, business: s.BUSINESS_NAME, due_amount: inr_(dueNow), due_date: niceDate_(c.nextDueDate),
       paid: inr_(c.totalPaid), total: inr_(c.totalPayable), balance: inr_(c.balance), overdue: inr_(c.overdueAmount),
-      installment: inr_(c.installmentAmount), upi: s.UPI_ID || '-', link: link, id: c.id, phone: s.OWNER_PHONE
+      installment: inr_(c.installmentAmount), upi: s.UPI_ID || '-', link: link, id: c.id, phone: s.OWNER_PHONE,
+      late_fee: inr_(c.lateFee || 0)
     });
     try {
       MailApp.sendEmail(c.email, (s.BUSINESS_NAME || APP_NAME) + ' - Payment reminder', body, { name: s.BUSINESS_NAME || APP_NAME });
@@ -1737,8 +1953,16 @@ const KINDS = {
   note:    { sheet: SH.N, prefix: 'N', start: 1000, label: 'Note', clean: cleanNote_ },
   event:   { sheet: SH.E, prefix: 'E', start: 1000, label: 'Event', clean: cleanEvent_ },
   txn:     { sheet: SH.M, prefix: 'T', start: 100000, label: 'Money', clean: cleanTxn_ },
-  invoice: { sheet: SH.I, prefix: 'I', start: 1000, label: 'Invoice', clean: cleanInvoice_ }
+  invoice: { sheet: SH.I, prefix: 'I', start: 1000, label: 'Invoice', clean: cleanInvoice_ },
+  quote:   { sheet: SH.Q, prefix: 'Q', start: 1000, label: 'Quote', clean: cleanQuote_ },
+  client:  { sheet: SH.CL, prefix: 'CL', start: 1000, label: 'Client', clean: cleanClient_ },
+  project: { sheet: SH.PJ, prefix: 'PJ', start: 1000, label: 'Project', clean: cleanProject_ },
+  time:    { sheet: SH.T, prefix: 'TL', start: 100000, label: 'Time', clean: cleanTime_ },
+  recurring: { sheet: SH.RC, prefix: 'RC', start: 1000, label: 'Recurring', clean: cleanRecurring_ }
 };
+const QUOTE_STATUS = ['Draft', 'Sent', 'Accepted', 'Declined', 'Converted'];
+const PROJECT_STATUS = ['Planned', 'Active', 'On hold', 'Completed', 'Cancelled'];
+const RECUR_FREQ = ['Weekly', 'Monthly', 'Quarterly', 'Yearly'];
 
 const DEFAULT_INV_PROFILE = {
   name: 'Krishna Teja', brand: '', tagline: 'Freelance Services', phone: '', email: '', address: '',
@@ -1762,6 +1986,11 @@ function packPriv_() {
     events: readTable_(SH.E).map(strip_),
     money: readTable_(SH.M).map(strip_),
     invoices: readTable_(SH.I).map(strip_),
+    quotes: readTable_(SH.Q).map(strip_),
+    clients: readTable_(SH.CL).map(strip_),
+    projects: readTable_(SH.PJ).map(strip_),
+    timelog: readTable_(SH.T).map(strip_),
+    recurring: readTable_(SH.RC).map(strip_),
     pfConfig: parseJson_(p.PF_CONFIG, null),
     invProfile: Object.assign({}, DEFAULT_INV_PROFILE, parseJson_(p.INV_PROFILE, {})),
     invLogo: p.INV_LOGO || '',
@@ -1794,10 +2023,228 @@ function saveItem_(req, ctx) {
     return { id: cur.id };
   }
   if (req.kind === 'invoice' && !rec.number) rec.number = nextInvoiceNo_(rec.date);
+  if (req.kind === 'quote' && !rec.number) rec.number = nextDocNo_('QT-', 'SEQ_QTNO_', rec.date);
   const nid = nextId_(k.prefix, k.start);
   appendObj_(k.sheet, Object.assign({ id: nid, createdAt: new Date(), updatedAt: new Date() }, rec));
-  if (req.kind === 'invoice') log_(ctx.role, 'Invoice created', rec.number + ' ' + rec.clientName + ' ' + inr_(rec.total));
+  if (req.kind === 'invoice') {
+    log_(ctx.role, 'Invoice created', rec.number + ' ' + rec.clientName + ' ' + inr_(rec.total));
+    afterInvoice_(req, nid, rec);
+  }
   return { id: nid, number: rec.number };
+}
+
+/* After a new invoice: mark the time entries it bills and the quote it came from. */
+function afterInvoice_(req, invId, rec) {
+  const ids = Array.isArray(req.billTime) ? req.billTime.map(String).slice(0, 500) : [];
+  if (ids.length) {
+    const sh = sheet_(SH.T), last = sh.getLastRow();
+    if (last >= 2) {
+      const col = colIdx_(SH.T, 'invoiceId'), idv = sh.getRange(2, 1, last - 1, 1).getValues(), rng = sh.getRange(2, col, last - 1, 1), vals = rng.getValues();
+      idv.forEach(function (r, i) { if (ids.indexOf(String(r[0])) >= 0) vals[i] = [invId]; });
+      rng.setValues(vals);
+    }
+  }
+  if (rec.quoteId) {
+    const q = getById_(SH.Q, rec.quoteId);
+    if (q) { q.status = 'Converted'; q.invoiceNo = rec.number; q.updatedAt = new Date(); writeObj_(SH.Q, q); }
+  }
+}
+
+function nextDocNo_(prefix, seqKey, date) {
+  const y = String(date || fmtDate_(new Date())).slice(0, 4), key = seqKey + y;
+  const n = Number(props_().getProperty(key) || 0) + 1;
+  props_().setProperty(key, String(n));
+  return prefix + y + '-' + ('00' + n).slice(-3);
+}
+
+function docCore_(v) {
+  const clientName = clean_(v.clientName, 150);
+  if (!clientName) throw err_('Client name is required.');
+  const raw = Array.isArray(v.items) ? v.items : parseJson_(v.items, []);
+  const items = raw.slice(0, 100).map(function (i) {
+    return { d: clean_(i.d, 300), h: clean_(i.h, 20), q: round2_(num_(i.q)), u: clean_(i.u, 15), r: round2_(num_(i.r)), t: Math.max(0, Math.min(100, round2_(num_(i.t)))) };
+  }).filter(function (i) { return i.d && i.q > 0; });
+  if (!items.length) throw err_('Add at least one item with a description and quantity.');
+  const taxMode = pick_(v.taxMode, TAX_MODES, 'None');
+  const discountType = v.discountType === '%' ? '%' : 'Rs';
+  const email = clean_(v.clientEmail, 150);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err_('Client email looks invalid.');
+  return Object.assign({
+    clientName: clientName, clientCompany: clean_(v.clientCompany, 150), clientPhone: cleanPhone_(v.clientPhone),
+    clientEmail: email, clientAddress: clean_(v.clientAddress, 400), clientGstin: clean_(v.clientGstin, 20).toUpperCase(),
+    items: JSON.stringify(items), taxMode: taxMode, discountType: discountType, discountValue: round2_(num_(v.discountValue)),
+    notes: clean_(v.notes, 1000), terms: clean_(v.terms, 1000)
+  }, invoiceTotals_(items, taxMode, discountType, v.discountValue));
+}
+
+function cleanQuote_(v) {
+  const core = docCore_(v);
+  const date = validDate_(v.date || fmtDate_(new Date()), 'Quote date');
+  const validUntil = optDate_(v.validUntil, 'Valid until');
+  if (validUntil && validUntil < date) throw err_('Valid-until date cannot be before the quote date.');
+  return Object.assign(core, {
+    number: clean_(v.number, 40), date: date, validUntil: validUntil, status: pick_(v.status, QUOTE_STATUS, 'Draft'),
+    invoiceNo: clean_(v.invoiceNo, 40), projectId: clean_(v.projectId, 20)
+  });
+}
+
+function cleanClient_(c) {
+  const name = clean_(c.name, 150);
+  if (!name) throw err_('Client name is required.');
+  const email = clean_(c.email, 150);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err_('Client email looks invalid.');
+  return { name: name, company: clean_(c.company, 150), phone: cleanPhone_(c.phone), email: email, address: clean_(c.address, 400), gstin: clean_(c.gstin, 20).toUpperCase(), notes: clean_(c.notes, 2000) };
+}
+
+function cleanProject_(p) {
+  const name = clean_(p.name, 150);
+  if (!name) throw err_('Project name is required.');
+  const startDate = optDate_(p.startDate, 'Start date'), deadline = optDate_(p.deadline, 'Deadline');
+  if (startDate && deadline && deadline < startDate) throw err_('Deadline cannot be before the start date.');
+  const raw = Array.isArray(p.milestones) ? p.milestones : parseJson_(p.milestones, []);
+  const ms = raw.slice(0, 50).map(function (m) {
+    return { t: clean_(m.t, 200), due: /^\d{4}-\d{2}-\d{2}$/.test(String(m.due || '')) ? String(m.due) : '', amt: Math.max(0, round2_(num_(m.amt))), done: !!m.done, inv: clean_(m.inv, 40) };
+  }).filter(function (m) { return m.t; });
+  return {
+    name: name, clientName: clean_(p.clientName, 150), status: pick_(p.status, PROJECT_STATUS, 'Active'),
+    startDate: startDate, deadline: deadline, billing: p.billing === 'Hourly' ? 'Hourly' : 'Fixed',
+    budget: Math.max(0, round2_(num_(p.budget))), hourlyRate: Math.max(0, round2_(num_(p.hourlyRate))),
+    milestones: ms.length ? JSON.stringify(ms) : '', notes: clean_(p.notes, 3000), color: clean_(p.color, 20)
+  };
+}
+
+function cleanTime_(t) {
+  const minutes = Math.round(num_(t.minutes));
+  if (minutes <= 0 || minutes > 24 * 60) throw err_('Time must be between 1 minute and 24 hours.');
+  return {
+    projectId: clean_(t.projectId, 20), date: validDate_(t.date || fmtDate_(new Date()), 'Date'), minutes: minutes,
+    description: clean_(t.description, 300), rate: Math.max(0, round2_(num_(t.rate))), billable: t.billable !== false, invoiceId: clean_(t.invoiceId, 20)
+  };
+}
+
+function cleanRecurring_(r) {
+  const title = clean_(r.title, 150) || 'Monthly invoice';
+  const tpl = typeof r.template === 'object' && r.template ? r.template : parseJson_(r.template, null);
+  if (!tpl) throw err_('Invoice details are missing.');
+  const core = docCore_(tpl);
+  const nextDate = validDate_(r.nextDate, 'Next invoice date');
+  const endDate = optDate_(r.endDate, 'End date');
+  if (endDate && endDate < nextDate) throw err_('End date cannot be before the next invoice date.');
+  return {
+    title: title, clientName: core.clientName, frequency: pick_(r.frequency, RECUR_FREQ, 'Monthly'), nextDate: nextDate, endDate: endDate,
+    active: r.active !== false, autoEmail: !!r.autoEmail && !!core.clientEmail, dueDays: Math.max(0, Math.min(120, Math.round(num_(r.dueDays == null ? 7 : r.dueDays)))),
+    template: JSON.stringify(Object.assign({}, core, { items: JSON.parse(core.items), projectId: clean_(tpl.projectId, 20) })),
+    lastNumber: clean_(r.lastNumber, 40), count: Math.max(0, Math.round(num_(r.count)))
+  };
+}
+
+function stepDate_(ymd, freq) {
+  const d = parseDate_(ymd);
+  if (freq === 'Weekly') return fmtDate_(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7));
+  return fmtDate_(addMonths_(d, freq === 'Quarterly' ? 3 : freq === 'Yearly' ? 12 : 1));
+}
+
+/* Creates every recurring invoice that has fallen due (runs daily at 8 AM and when the app opens Invoices). */
+function runRecurring_() {
+  const today = fmtDate_(new Date()), made = [];
+  readTable_(SH.RC).forEach(function (r) {
+    if (!r.active || !r.nextDate) return;
+    let guard = 0;
+    while (r.nextDate <= today && (!r.endDate || r.nextDate <= r.endDate) && guard++ < 12) {
+      const tpl = parseJson_(r.template, null);
+      if (!tpl) break;
+      const inv = cleanInvoice_(Object.assign({}, tpl, { date: r.nextDate, dueDate: r.dueDays ? fmtDate_(new Date(parseDate_(r.nextDate).getTime() + r.dueDays * 86400000)) : '', status: 'Unpaid', paid: 0 }));
+      inv.number = nextInvoiceNo_(inv.date);
+      inv.recurringId = r.id; inv.projectId = clean_(tpl.projectId, 20);
+      const id = nextId_('I', 1000);
+      appendObj_(SH.I, Object.assign({ id: id, createdAt: new Date(), updatedAt: new Date() }, inv));
+      if (r.autoEmail && inv.clientEmail) { try { emailInvoice_(inv); } catch (e) { log_('system', 'Recurring invoice email failed', inv.number + ' ' + msg_(e)); } }
+      log_('system', 'Recurring invoice created', inv.number + ' ' + inv.clientName + ' ' + inr_(inv.total));
+      made.push(inv.number);
+      r.lastNumber = inv.number; r.count = (Number(r.count) || 0) + 1; r.nextDate = stepDate_(r.nextDate, r.frequency);
+    }
+    if (r.endDate && r.nextDate > r.endDate) r.active = false;
+    if (guard) { r.updatedAt = new Date(); writeObj_(SH.RC, r); }
+  });
+  return { created: made };
+}
+
+/* Plain HTML invoice email for automatic recurring invoices (the PDF is made in the app). */
+function emailInvoice_(inv) {
+  if (MailApp.getRemainingDailyQuota() < 2) return;
+  const p = Object.assign({}, DEFAULT_INV_PROFILE, parseJson_(readPrivate_().INV_PROFILE, {}));
+  const brand = String(p.brand || '').trim() || p.name, col = /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : '#0F766E';
+  const esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  const items = parseJson_(inv.items, []);
+  let rows = '';
+  items.forEach(function (i, n) { rows += '<tr><td style="padding:8px;border-bottom:1px solid #eee">' + (n + 1) + '. ' + esc(i.d) + '</td><td style="padding:8px;border-bottom:1px solid #eee;text-align:right">' + i.q + ' x ' + inr_(i.r) + '</td><td style="padding:8px;border-bottom:1px solid #eee;text-align:right">' + inr_(i.q * i.r) + '</td></tr>'; });
+  const pay = [p.upi || readSettings_().UPI_ID ? 'UPI: ' + esc(p.upi || readSettings_().UPI_ID) : '', p.bankName ? 'Bank: ' + esc(p.bankName) + ' | A/c ' + esc(p.accountNo) + ' | IFSC ' + esc(p.ifsc) : ''].filter(String).join('<br>');
+  const html = '<div style="max-width:640px;margin:auto;font-family:Arial;color:#0F172A">' +
+    '<div style="background:' + col + ';color:#fff;padding:18px 20px;border-radius:10px 10px 0 0"><div style="font-size:22px;font-weight:bold">' + esc(brand) + '</div><div style="opacity:.9">' + esc(p.tagline || '') + '</div></div>' +
+    '<div style="border:1px solid #e5e7eb;border-top:0;padding:18px 20px;border-radius:0 0 10px 10px">' +
+    '<p>Dear ' + esc(inv.clientName) + ',</p><p>Please find invoice <b>' + esc(inv.number) + '</b> dated ' + niceDate_(inv.date) + (inv.dueDate ? ', due on <b>' + niceDate_(inv.dueDate) + '</b>' : '') + '.</p>' +
+    '<table style="width:100%;border-collapse:collapse;font-size:14px"><tr style="background:' + col + ';color:#fff"><th style="padding:8px;text-align:left">Item</th><th style="padding:8px;text-align:right">Qty x Rate</th><th style="padding:8px;text-align:right">Amount</th></tr>' + rows + '</table>' +
+    '<p style="text-align:right;margin:8px 0">Subtotal: ' + inr_(inv.subtotal) + (inv.discount ? '<br>Discount: - ' + inr_(inv.discount) : '') + (inv.tax ? '<br>' + esc(inv.taxMode) + ': ' + inr_(inv.tax) : '') + '</p>' +
+    '<p style="text-align:right;font-size:18px;font-weight:bold;color:' + col + '">Total: ' + inr_(inv.total) + '</p>' +
+    (pay ? '<p style="background:#F8FAFC;padding:12px;border-radius:8px"><b>Payment details</b><br>' + pay + '</p>' : '') +
+    (inv.terms ? '<p style="color:#64748B;font-size:12px">' + esc(inv.terms) + '</p>' : '') +
+    '<p>Thank you,<br>' + esc(p.name) + (brand !== p.name ? '<br>' + esc(brand) : '') + (p.phone ? '<br>' + esc(p.phone) : '') + '</p></div></div>';
+  MailApp.sendEmail({ to: inv.clientEmail, subject: 'Invoice ' + inv.number + ' from ' + brand, htmlBody: html, name: brand, replyTo: p.email || undefined });
+}
+
+/* =====================================================================
+ * FILES (signatures, expense receipts) stored as text in the Files sheet,
+ * never sent to staff and only fetched one at a time.
+ * ===================================================================== */
+const FILE_CHUNK = 45000;
+const FILE_KINDS = { sign: 30000, receipt: 6 * FILE_CHUNK };
+
+function saveFile_(req, ctx) {
+  const kind = String(req.kind || '');
+  if (!FILE_KINDS[kind]) throw err_('Unknown file type.');
+  const data = String(req.data || '');
+  const m = data.match(/^data:(image\/(?:png|jpeg));base64,[A-Za-z0-9+/=]+$/);
+  if (!m) throw err_('Only PNG or JPG images can be saved.');
+  if (data.length > FILE_KINDS[kind]) throw err_('This image is too large. Try again with a smaller photo.');
+  const refId = clean_(req.refId, 30), name = clean_(req.name, 60) || kind;
+  // Signatures: one per customer and role, replaced when signed again.
+  if (kind === 'sign') deleteWhere_(SH.F, function (f) { return f.kind === 'sign' && f.refId === refId && f.name === name; });
+  const obj = { id: nextId_('F', 1000), kind: kind, refId: refId, name: name, mime: m[1], size: data.length, createdAt: new Date() };
+  for (let i = 0; i < 6; i++) obj['data' + (i + 1)] = data.slice(i * FILE_CHUNK, (i + 1) * FILE_CHUNK);
+  appendObj_(SH.F, obj);
+  log_(ctx.role, 'File saved', kind + ' ' + refId + ' ' + name);
+  return { id: obj.id, kind: kind, refId: refId, name: name };
+}
+
+function getFile_(req) {
+  const f = getById_(SH.F, req.id);
+  if (!f) throw err_('File not found.');
+  let data = '';
+  for (let i = 1; i <= 6; i++) data += f['data' + i] || '';
+  return { id: f.id, kind: f.kind, refId: f.refId, name: f.name, mime: f.mime, data: data };
+}
+
+function listFiles_(req) {
+  const ref = clean_(req.refId, 30), kind = String(req.kind || '');
+  const sh = sheet_(SH.F), last = sh.getLastRow();
+  if (last < 2) return [];
+  const out = [];
+  sh.getRange(2, 1, last - 1, 7).getValues().forEach(function (r) {
+    if (String(r[2]) === ref && (!kind || r[1] === kind)) {
+      const f = { id: String(r[0]), kind: String(r[1]), refId: String(r[2]), name: String(r[3]), mime: String(r[4]) };
+      if (req.withData) f.data = getFile_({ id: f.id }).data;
+      out.push(f);
+    }
+  });
+  return out;
+}
+
+function deleteFile_(req, ctx) {
+  const f = getById_(SH.F, req.id);
+  if (!f) return { id: req.id };
+  deleteById_(SH.F, f.id);
+  log_(ctx.role, 'File deleted', f.kind + ' ' + f.refId + ' ' + f.name);
+  return { id: f.id };
 }
 
 function deleteItem_(req, ctx) {
@@ -1811,6 +2258,11 @@ function deleteItem_(req, ctx) {
   if (req.kind === 'event') { name = rec.title; summary = rec.date + (rec.startTime ? ' ' + rec.startTime : '') + (rec.category ? ' | ' + rec.category : ''); }
   if (req.kind === 'txn') { name = rec.type + ' ' + inr_(rec.amount); summary = rec.date + ' | ' + rec.category + (rec.party ? ' | ' + rec.party : ''); }
   if (req.kind === 'invoice') { name = rec.number + ' ' + rec.clientName; summary = inr_(rec.total) + ' | ' + rec.status + ' | ' + rec.date; }
+  if (req.kind === 'quote') { name = rec.number + ' ' + rec.clientName; summary = inr_(rec.total) + ' | ' + rec.status + ' | ' + rec.date; }
+  if (req.kind === 'client') { name = rec.name; summary = [rec.company, rec.phone, rec.email].filter(String).join(' | '); }
+  if (req.kind === 'project') { name = rec.name; summary = (rec.clientName || '') + ' | ' + rec.status; }
+  if (req.kind === 'time') { name = Math.round(rec.minutes / 6) / 10 + ' h ' + (rec.description || ''); summary = rec.date + ' | ' + rec.projectId; }
+  if (req.kind === 'recurring') { name = rec.title; summary = rec.clientName + ' | every ' + rec.frequency; }
   toBin_(k.label, rec.id, name, summary, { kind: req.kind, rec: rec }, ctx);
   deleteById_(k.sheet, rec.id);
   log_(ctx.role, k.label + ' moved to Bin', rec.id + ' ' + name);
@@ -1906,7 +2358,8 @@ function cleanInvoice_(v) {
     clientEmail: email, clientAddress: clean_(v.clientAddress, 400), clientGstin: clean_(v.clientGstin, 20).toUpperCase(),
     items: JSON.stringify(items), taxMode: taxMode, discountType: discountType, discountValue: round2_(num_(v.discountValue)),
     paid: paid, paidDate: paid > 0 ? (optDate_(v.paidDate, 'Paid date') || fmtDate_(new Date())) : '',
-    notes: clean_(v.notes, 1000), terms: clean_(v.terms, 1000)
+    notes: clean_(v.notes, 1000), terms: clean_(v.terms, 1000),
+    projectId: clean_(v.projectId, 20), quoteId: clean_(v.quoteId, 20), recurringId: clean_(v.recurringId, 20)
   }, tot);
 }
 
