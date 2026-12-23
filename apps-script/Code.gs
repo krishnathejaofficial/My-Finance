@@ -17,7 +17,7 @@
  * ===================================================================== */
 
 const APP_NAME = 'FinTrack';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const SETUP_VERSION = '1.2.0';
 const DEFAULT_PASSWORD = 'admin@123';
 const SESSION_HOURS = 12;
@@ -1583,7 +1583,9 @@ function emailReport_(req, ctx) {
   if (!list.length || list.some(function (e) { return !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); })) throw err_('Enter valid email address(es).');
   if (MailApp.getRemainingDailyQuota() < list.length) throw err_('Daily email limit reached. Try tomorrow.');
   const s = readSettings_();
-  const opts = { name: s.BUSINESS_NAME || APP_NAME };
+  // Invoices go out under the invoice brand; everything else under the business brand.
+  const from = ctx.role === 'admin' ? clean_(req.fromName, 60).replace(/[<>"@]/g, '') : '';
+  const opts = { name: from || s.BUSINESS_NAME || APP_NAME };
   if (req.base64) {
     const bytes = Utilities.base64Decode(String(req.base64));
     if (bytes.length > 20 * 1024 * 1024) throw err_('Attachment is too large.');
@@ -1739,7 +1741,7 @@ const KINDS = {
 };
 
 const DEFAULT_INV_PROFILE = {
-  name: 'Krishna Teja', tagline: 'Freelance Services', phone: '', email: '', address: '',
+  name: 'Krishna Teja', brand: '', tagline: 'Freelance Services', phone: '', email: '', address: '',
   gstin: '', pan: '', bankName: '', accountName: '', accountNo: '', ifsc: '', upi: '',
   prefix: 'INV-', color: '#0F766E', terms: 'Payment due within 7 days. Thank you for your business.',
   showQr: true, signature: 'Krishna Teja'

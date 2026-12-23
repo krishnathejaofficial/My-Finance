@@ -838,7 +838,11 @@
    * INVOICES
    * ===================================================================== */
   const IS = { q: '', f: 'All' };
-  const prof = () => Object.assign({ name: 'Krishna Teja', tagline: 'Freelance Services', prefix: 'INV-', color: '#0F766E', showQr: true }, P().invProfile || {});
+  const prof = () => Object.assign({ name: 'Krishna Teja', brand: '', tagline: 'Freelance Services', prefix: 'INV-', color: '#0F766E', showQr: true }, P().invProfile || {});
+  // The big highlighted name on invoices: the brand if one is set, otherwise the person's name.
+  const brandOf = p => String(p.brand || '').trim() || p.name || 'Krishna Teja';
+  const INV_COLORS = ['#0F766E', '#1D4ED8', '#7C3AED', '#BE123C', '#C2410C', '#0F172A', '#047857', '#B45309'];
+  const validHex = c => /^#[0-9a-f]{6}$/i.test(String(c || ''));
   const invItems = v => { try { return Array.isArray(v.items) ? v.items : JSON.parse(v.items || '[]'); } catch (e) { return []; } };
   // Same formula as invoiceTotals_ in Code.gs.
   function invTotals(items, taxMode, discountType, discountValue) {
@@ -862,13 +866,13 @@
     const inFy = all.filter(v => v.date >= fy[0] && v.date <= fy[1] && v.status !== 'Cancelled' && v.status !== 'Draft');
     const billed = inFy.reduce((s, v) => s + v.total, 0), got = inFy.reduce((s, v) => s + v.paid, 0);
     const pending = all.filter(v => v.status === 'Unpaid' || v.status === 'Partly paid').reduce((s, v) => s + invDue(v), 0);
-    setTop('Invoices', { back: '#/more', sub: prof().name, actions: [['id-card', 'nav:#/invoice-profile']] });
+    setTop('Invoices', { back: '#/more', sub: brandOf(prof()), actions: [['palette', 'nav:#/invoice-profile']] });
     view(`<section class="hero inv-hero"><div class="hero-label">${ic('receipt-text')} To receive</div><div class="hero-amt">${inr(pending)}</div>
         <div class="hero-sub">FY ${fy[2]}-${String(fy[2] + 1).slice(2)}: billed ${inr(billed)}  |  received ${inr(got)}</div></section>
       <div class="searchbar">${ic('search')}<input id="iq" type="search" placeholder="Search client, number, item" value="${esc(IS.q)}"></div>
       <div class="fchips">${['All', 'Unpaid', 'Overdue', 'Paid', 'Draft'].map(f => `<button class="fchip ${IS.f === f ? 'on' : ''}" data-act="invF" data-v="${f}">${f}</button>`).join('')}</div>
       <div id="ilist"></div>
-      <div class="fab-row"><button class="btn primary" data-act="nav" data-to="#/invoice-edit/new">${ic('file-plus')} New invoice</button>${!P().invProfile || !P().invProfile.phone ? `<button class="btn outline" data-act="nav" data-to="#/invoice-profile">${ic('id-card')} Your details</button>` : ''}</div>`);
+      <div class="fab-row"><button class="btn primary" data-act="nav" data-to="#/invoice-edit/new">${ic('file-plus')} New invoice</button><button class="btn outline" data-act="nav" data-to="#/invoice-profile">${ic('palette')} Brand & details</button></div>`);
     $('#iq').oninput = e => { IS.q = e.target.value; renderInv(); };
     renderInv();
   }
@@ -891,7 +895,7 @@
     if (!v) { setTop('Invoice', { back: '#/invoices' }); view(`<div class="card">${emptyState('receipt-text', 'Invoice not found', '')}</div>`); return; }
     const items = invItems(v);
     setTop(v.number, { back: '#/invoices', sub: v.clientName, actions: [['pencil', 'nav:#/invoice-edit/' + v.id]] });
-    view(`<div class="card inv-sum"><div class="inv-top"><div>${invPill(v)}<h2>${inr(v.total)}</h2><small class="muted">${fd(v.date)}${v.dueDate ? '  ·  due ' + fd(v.dueDate) + ' (' + rel(v.dueDate) + ')' : ''}</small></div>
+    view(`${brandStrip()}<div class="card inv-sum"><div class="inv-top"><div>${invPill(v)}<h2>${inr(v.total)}</h2><small class="muted">${fd(v.date)}${v.dueDate ? '  ·  due ' + fd(v.dueDate) + ' (' + rel(v.dueDate) + ')' : ''}</small></div>
         ${invDue(v) && v.status !== 'Cancelled' ? `<div class="inv-due"><small>Balance due</small><b>${inr(invDue(v))}</b></div>` : ''}</div>
         <dl class="kv"><div><dt>Client</dt><dd>${esc(v.clientName)}</dd></div>${v.clientCompany ? `<div><dt>Company</dt><dd>${esc(v.clientCompany)}</dd></div>` : ''}${v.clientPhone ? `<div><dt>Phone</dt><dd>${esc(v.clientPhone)}</dd></div>` : ''}${v.clientEmail ? `<div><dt>Email</dt><dd>${esc(v.clientEmail)}</dd></div>` : ''}
           <div><dt>Received</dt><dd>${inr(v.paid)}${v.paidDate ? ' on ' + fd(v.paidDate) : ''}</dd></div><div><dt>Tax</dt><dd>${esc(v.taxMode)}  ${inr(v.tax)}</dd></div></dl>
@@ -989,18 +993,70 @@
     drawItems();
   }
 
+  const logoInner = (logo, name) => (logo ? `<img src="${logo}" alt="Logo">` : esc(FT.initials(name)));
+  // Coloured strip with the logo and brand, shown on the invoice screen.
+  function brandStrip() {
+    const p = prof(), logo = P().invLogo || '', c = validHex(p.color) ? p.color : '#0F766E';
+    return `<button class="inv-brand" data-act="nav" data-to="#/invoice-profile" style="--bc:${c}"><span class="inv-logo sm" style="background:${logo ? '#fff' : c}">${logoInner(logo, brandOf(p))}</span>
+      <span class="ib-t"><b>${esc(brandOf(p))}</b><small>${esc(p.tagline || '')}</small></span><span class="ib-e">${ic('palette')} Change look</span></button>`;
+  }
+
+  // Reads any image the phone gives us (createImageBitmap is missing on older iPhones).
+  async function loadImg(file) {
+    if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) {} }
+    const url = URL.createObjectURL(file);
+    try {
+      return await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('bad image')); im.src = url; });
+    } finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
+  }
+  // Trims empty/white borders so the logo fills its box on the invoice.
+  function trimCanvas(src) {
+    const w = src.width, h = src.height, d = src.getContext('2d').getImageData(0, 0, w, h).data;
+    const blank = i => d[i + 3] < 16 || (d[i] > 245 && d[i + 1] > 245 && d[i + 2] > 245);
+    let t = h, b = -1, l = w, r = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!blank((y * w + x) * 4)) { if (y < t) t = y; if (y > b) b = y; if (x < l) l = x; if (x > r) r = x; }
+    if (b < 0 || (r - l + 1) * (b - t + 1) > w * h * 0.96) return src;
+    const pad = Math.round(Math.max(r - l, b - t) * 0.04), x0 = Math.max(0, l - pad), y0 = Math.max(0, t - pad), cw = Math.min(w, r + pad + 1) - x0, ch = Math.min(h, b + pad + 1) - y0;
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch; c.getContext('2d').drawImage(src, x0, y0, cw, ch, 0, 0, cw, ch); return c;
+  }
+  async function logoFromFile(file) {
+    const img = await loadImg(file), iw = img.width || img.naturalWidth, ih = img.height || img.naturalHeight;
+    if (!iw || !ih) throw new Error('bad image');
+    const big = document.createElement('canvas'), s0 = Math.min(1, 900 / Math.max(iw, ih));
+    big.width = Math.round(iw * s0); big.height = Math.round(ih * s0); big.getContext('2d').drawImage(img, 0, 0, big.width, big.height);
+    const src = trimCanvas(big);
+    for (const [size, type, qual] of [[360, 'image/png'], [300, 'image/png'], [240, 'image/png'], [320, 'image/jpeg', 0.9], [240, 'image/jpeg', 0.85], [180, 'image/jpeg', 0.8], [140, 'image/jpeg', 0.7]]) {
+      const sc = Math.min(1, size / Math.max(src.width, src.height)), cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(src.width * sc)); cv.height = Math.max(1, Math.round(src.height * sc));
+      const x = cv.getContext('2d'); if (type === 'image/jpeg') { x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); }
+      x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, cv.width, cv.height);
+      const url = cv.toDataURL(type, qual);
+      if (url.length < 46000) return url;
+    }
+    throw new Error('too big');
+  }
+
   function viewInvProfile() {
     if (!adminOnly()) return;
     if (!S.priv) { loading('Your details'); ensurePriv(true); return; }
-    const p = prof(); let logo = P().invLogo || '';
-    setTop('Invoice profile', { back: '#/invoices', sub: 'Shown on every invoice' });
+    const p = prof();
+    let logo = P().invLogo || '', color = validHex(p.color) ? p.color.toUpperCase() : '#0F766E';
+    setTop('Invoice brand', { back: '#/invoices', sub: 'Logo, colour, name and details', actions: [['check', 'ipSaveTop']] });
     const f = (id, label, val, o) => `<div class="fld"><label>${label}</label><div class="inp"><input id="ip_${id}" value="${esc(val || '')}" ${o || ''}></div></div>`;
-    view(`<div class="form-sec editing"><div class="sec-t">${ic('image')} Logo</div>
-        <div class="logo-row"><div class="inv-logo" id="ipLogo"></div><div><label class="btn sm outline">${ic('upload')} Upload logo<input type="file" id="ipFile" accept="image/png,image/jpeg" hidden></label>
-          <button class="btn sm outline" id="ipNoLogo" style="margin-top:6px">${ic('type')} Use initials</button><small class="muted" style="display:block;margin-top:6px">No logo? Your initials are used in your brand colour.</small></div></div>
-        <label class="fl">Brand colour</label><div class="color-row" id="ipCol">${['#0F766E', '#1D4ED8', '#7C3AED', '#BE123C', '#C2410C', '#0F172A', '#047857', '#9333EA'].map(c => `<button type="button" class="sw" style="background:${c}" data-v="${c}" ${c === p.color ? 'data-on' : ''}></button>`).join('')}</div></div>
-      <div class="form-sec"><div class="sec-t">${ic('id-card')} Your details</div>
-        ${f('name', 'Name (highlighted on invoice)', p.name, 'maxlength="60"')}${f('tagline', 'Tagline / service', p.tagline, 'maxlength="80" placeholder="e.g. Web design & development"')}
+    view(`<div class="inv-prev" id="ipPrev"></div>
+      <div class="form-sec editing"><div class="sec-t">${ic('image')} Logo <small class="ip-st" id="ipStLogo"></small></div>
+        <div class="logo-row"><div class="inv-logo" id="ipLogo"></div><div class="logo-btns">
+          <label class="btn sm primary">${ic('upload')} ${logo ? 'Change logo' : 'Upload logo'}<input type="file" id="ipFile" accept="image/*" hidden></label>
+          <button class="btn sm outline" id="ipNoLogo">${ic('type')} Use initials instead</button>
+          <small class="muted">PNG or JPG. Saved instantly. A logo with a transparent or white background looks best.</small></div></div>
+        <div class="sec-t" style="margin-top:4px">${ic('palette')} Brand colour <small class="ip-st" id="ipStCol"></small></div>
+        <div class="color-row" id="ipCol">${INV_COLORS.map(c => `<button type="button" class="sw" style="background:${c}" data-v="${c}" aria-label="Colour ${c}"></button>`).join('')}
+          <label class="sw sw-custom" id="ipCustomSw" title="Any colour">${ic('pipette')}<input type="color" id="ipCustom" value="${esc(color)}"></label></div>
+        <small class="muted">Used for the name, table header, totals and footer of every invoice.</small></div>
+      <div class="form-sec"><div class="sec-t">${ic('id-card')} Brand & your details</div>
+        ${f('brand', 'Brand / business name (highlighted)', p.brand, 'maxlength="60" placeholder="Leave blank to show your name"')}
+        ${f('name', 'Your name', p.name, 'maxlength="60"')}
+        ${f('tagline', 'Tagline / service', p.tagline, 'maxlength="80" placeholder="e.g. Web design & development"')}
         <div class="grid2">${f('phone', 'Phone', p.phone, 'type="tel"')}${f('email', 'Email', p.email, 'type="email"')}</div>
         <div class="fld"><label>Address</label><div class="inp"><textarea id="ip_address" rows="2">${esc(p.address || '')}</textarea></div></div>
         <div class="grid2">${f('gstin', 'GSTIN (if registered)', p.gstin, 'maxlength="15"')}${f('pan', 'PAN', p.pan, 'maxlength="10"')}</div></div>
@@ -1012,33 +1068,54 @@
       <div class="form-sec"><div class="sec-t">${ic('settings-2')} Defaults</div>
         <div class="grid2">${f('prefix', 'Invoice number prefix', p.prefix, 'maxlength="12"')}${f('signature', 'Signature name', p.signature || p.name)}</div>
         <div class="fld"><label>Default terms</label><div class="inp"><textarea id="ip_terms" rows="2">${esc(p.terms || '')}</textarea></div></div></div>
-      <button class="btn primary block lg" id="ipSave">${ic('check')} Save details</button>`);
-    let color = p.color || '#0F766E';
-    const drawLogo = () => { const el = $('#ipLogo'); el.style.background = logo ? '#fff' : color; el.innerHTML = logo ? `<img src="${logo}" alt="Logo">` : esc(FT.initials($('#ip_name').value || p.name)); };
-    $$('#ipCol .sw').forEach(b => b.classList.toggle('on', b.dataset.v === color));
-    $('#ipCol').onclick = e => { const b = e.target.closest('.sw'); if (!b) return; color = b.dataset.v; $$('#ipCol .sw').forEach(x => x.classList.toggle('on', x === b)); drawLogo(); };
-    $('#ip_name').oninput = drawLogo;
-    $('#ipNoLogo').onclick = () => { logo = ''; drawLogo(); };
+      <button class="btn primary block lg" id="ipSave">${ic('check')} Save details</button>
+      <button class="btn outline block" id="ipSample" style="margin-top:10px">${ic('eye')} Preview a sample invoice PDF</button>`);
+
+    const g = k => ($('#ip_' + k) ? $('#ip_' + k).value.trim() : '');
+    const form = () => ({ name: g('name') || 'Krishna Teja', brand: g('brand'), tagline: g('tagline'), phone: g('phone'), email: g('email'), address: g('address'), gstin: g('gstin').toUpperCase(), pan: g('pan').toUpperCase(),
+      upi: g('upi'), bankName: g('bankName'), accountName: g('accountName'), accountNo: g('accountNo'), ifsc: g('ifsc').toUpperCase(), showQr: $('#ip_showQr').checked,
+      prefix: g('prefix') || 'INV-', signature: g('signature'), terms: g('terms'), color });
+    const status = (id, txt, cls) => { const el = $(id); if (el) { el.textContent = txt; el.className = 'ip-st ' + (cls || ''); } };
+    // Live preview of the invoice header in the chosen look.
+    const draw = () => {
+      const fp = form(), nm = brandOf(fp);
+      $('#ipLogo').style.background = logo ? '#fff' : color; $('#ipLogo').innerHTML = logoInner(logo, nm);
+      $('#ipPrev').style.setProperty('--bc', color);
+      $('#ipPrev').innerHTML = `<div class="ipv-bar"></div><div class="ipv-head"><span class="inv-logo sm" style="background:${logo ? '#fff' : color}">${logoInner(logo, nm)}</span>
+        <div class="ipv-t"><b>${esc(nm)}</b><small>${esc(fp.tagline || '')}</small>${fp.brand && fp.name ? `<small>${esc(fp.name)}</small>` : ''}</div><div class="ipv-inv">INVOICE<small>${esc(fp.prefix || 'INV-')}${today().slice(0, 4)}-001</small></div></div>
+        <div class="ipv-row"><span>Description</span><span>Amount</span></div><div class="ipv-tot"><span>Total</span><span>₹ 25,000.00</span></div><div class="ipv-foot">This is how your invoices will look</div>`;
+      $$('#ipCol .sw[data-v]').forEach(b => b.classList.toggle('on', b.dataset.v.toUpperCase() === color));
+      const custom = INV_COLORS.indexOf(color) < 0;
+      $('#ipCustomSw').classList.toggle('on', custom); $('#ipCustomSw').style.background = custom ? color : '';
+    };
+    // Logo and colour are saved the moment they are picked, so nothing is lost if Save is missed.
+    let colTimer = null;
+    const saveColor = () => {
+      clearTimeout(colTimer); status('#ipStCol', 'Saving...');
+      colTimer = setTimeout(async () => {
+        try { await api('savePrivate', { key: 'INV_PROFILE', value: Object.assign({}, prof(), { color }) }, { silent: true }); status('#ipStCol', 'Saved', 'ok'); }
+        catch (e) { status('#ipStCol', 'Not saved', 'err'); toast('Colour not saved: ' + e.message, 'err'); }
+      }, 500);
+    };
+    const saveLogo = async () => {
+      status('#ipStLogo', 'Saving...');
+      try { await api('savePrivate', { key: 'INV_LOGO', value: logo }); status('#ipStLogo', 'Saved', 'ok'); toast(logo ? 'Logo saved' : 'Logo removed, initials will be used'); }
+      catch (e) { status('#ipStLogo', 'Not saved', 'err'); toast('Logo not saved: ' + e.message, 'err'); }
+    };
+    const pick = c => { if (!validHex(c)) return; color = c.toUpperCase(); draw(); saveColor(); };
+    $('#ipCol').onclick = e => { const b = e.target.closest('.sw[data-v]'); if (b) pick(b.dataset.v); };
+    $('#ipCustom').oninput = e => { color = e.target.value.toUpperCase(); draw(); };
+    $('#ipCustom').onchange = e => pick(e.target.value);
+    ['brand', 'name', 'tagline', 'prefix'].forEach(k => { $('#ip_' + k).oninput = draw; });
+    $('#ipNoLogo').onclick = () => { if (!logo) return toast('Already using initials'); logo = ''; draw(); saveLogo(); };
     $('#ipFile').onchange = async e => {
-      const file = e.target.files[0]; if (!file) return;
-      try {
-        const bmp = await createImageBitmap(file);
-        for (const [size, type, qual] of [[320, 'image/png'], [240, 'image/png'], [240, 'image/jpeg', 0.9], [180, 'image/jpeg', 0.85]]) {
-          const sc = Math.min(1, size / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
-          cv.width = Math.round(bmp.width * sc); cv.height = Math.round(bmp.height * sc);
-          const x = cv.getContext('2d'); if (type === 'image/jpeg') { x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); }
-          x.drawImage(bmp, 0, 0, cv.width, cv.height);
-          const url = cv.toDataURL(type, qual);
-          if (url.length < 46000) { logo = url; break; }
-        }
-        drawLogo();
-      } catch (er) { toast('Could not read the image', 'err'); }
+      const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+      status('#ipStLogo', 'Reading...');
+      try { logo = await logoFromFile(file); draw(); await saveLogo(); }
+      catch (er) { status('#ipStLogo', ''); toast(er.message === 'too big' ? 'This image is too detailed. Try a simpler logo or a screenshot of it.' : 'Could not read this image. Use a PNG or JPG file.', 'err'); }
     };
     $('#ipSave').onclick = async () => {
-      const g = k => ($('#ip_' + k) ? $('#ip_' + k).value.trim() : '');
-      const np = { name: g('name') || 'Krishna Teja', tagline: g('tagline'), phone: g('phone'), email: g('email'), address: g('address'), gstin: g('gstin').toUpperCase(), pan: g('pan').toUpperCase(),
-        upi: g('upi'), bankName: g('bankName'), accountName: g('accountName'), accountNo: g('accountNo'), ifsc: g('ifsc').toUpperCase(), showQr: $('#ip_showQr').checked,
-        prefix: g('prefix') || 'INV-', signature: g('signature'), terms: g('terms'), color };
+      clearTimeout(colTimer); const np = form();
       if (np.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(np.email)) return toast('Email looks invalid', 'err');
       if (np.upi && !/^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z0-9.\-]{2,64}$/.test(np.upi)) return toast('UPI ID looks invalid', 'err');
       try {
@@ -1047,7 +1124,13 @@
         toast('Details saved'); location.hash = '#/invoices';
       } catch (e) { toast(e.message, 'err'); }
     };
-    drawLogo();
+    $('#ipSample').onclick = () => {
+      const items = [{ d: 'Website design (sample)', h: '', q: 1, u: '', r: 25000, t: 0 }];
+      const inv = { number: (g('prefix') || 'INV-') + today().slice(0, 4) + '-001', date: today(), dueDate: addDays(today(), 7), status: 'Unpaid', clientName: 'Sample Client', clientCompany: '', clientPhone: '', clientEmail: '', clientAddress: 'City',
+        clientGstin: '', items: JSON.stringify(items), taxMode: 'None', discountType: 'Rs', discountValue: 0, subtotal: 25000, discount: 0, tax: 0, total: 25000, paid: 0, notes: '', terms: g('terms') };
+      try { const out = invoicePdf(inv, Object.assign(form(), { logo })); const u = URL.createObjectURL(out.doc.output('blob')); window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 60000); } catch (e) { toast(e.message, 'err'); }
+    };
+    draw();
   }
 
   /* ---------- amount in words (Indian system) ---------- */
@@ -1069,28 +1152,42 @@
   function hexRgb(h) { const m = String(h || '#0F766E').replace('#', '').match(/.{2}/g) || ['0f', '76', '6e']; return m.map(x => parseInt(x, 16)); }
 
   // Professional A4 invoice.
-  function invoicePdf(v) {
+  // look: optional unsaved profile (with .logo) used by the sample preview.
+  function invoicePdf(v, look) {
     if (!window.jspdf) throw new Error('PDF library failed to load. Check your internet.');
-    const p = prof(), logo = P().invLogo, C = hexRgb(p.color), items = invItems(v);
+    const p = look ? Object.assign(prof(), look) : prof(), logo = look ? look.logo : P().invLogo, C = hexRgb(validHex(p.color) ? p.color : '#0F766E'), items = invItems(v), brand = brandOf(p);
     const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
     const rs = n => 'Rs. ' + new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(r2(n));
     const safe = s => String(s || '').replace(/₹/g, 'Rs.').replace(/[^\x20-\x7E\n]/g, '');
     const light = C.map(c => Math.round(c + (255 - c) * 0.9));
     doc.setFillColor(...C); doc.rect(0, 0, W, 5, 'F');
-    // Logo or initials badge
-    if (logo) { try { doc.addImage(logo, logo.indexOf('image/png') > 0 ? 'PNG' : 'JPEG', 14, 12, 22, 22); } catch (e) {} }
-    else {
+    // Logo (kept in its own shape, up to 40 x 24 mm) or an initials badge in the brand colour
+    let hx = 40;
+    const badge = () => {
       doc.setFillColor(...C); doc.roundedRect(14, 12, 22, 22, 5, 5, 'F');
-      doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text(FT.initials(p.name), 25, 25.6, { align: 'center' });
-    }
-    doc.setTextColor(...C); doc.setFont('helvetica', 'bold'); doc.setFontSize(21); doc.text(safe(p.name), 40, 21);
+      doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text(FT.initials(brand), 25, 25.6, { align: 'center' });
+    };
+    if (logo) {
+      try {
+        const ip = doc.getImageProperties(logo), ar = ip.width / ip.height || 1;
+        let lw = 24 * ar, lh = 24; if (lw > 40) { lw = 40; lh = 40 / ar; }
+        doc.addImage(logo, logo.indexOf('image/png') > 0 ? 'PNG' : 'JPEG', 14, 12 + (24 - lh) / 2, lw, lh, 'logo', 'FAST');
+        hx = 14 + lw + 5;
+      } catch (e) { badge(); }
+    } else badge();
+    // Highlighted brand name, shrunk if long so it never runs into the INVOICE title
+    const room = W - 14 - 62 - hx;
+    let fs = 21; doc.setFont('helvetica', 'bold'); doc.setFontSize(fs);
+    while (fs > 12 && doc.getTextWidth(safe(brand)) > room) { fs -= 1; doc.setFontSize(fs); }
+    doc.setTextColor(...C); doc.text(safe(brand), hx, 21);
     doc.setTextColor(71, 85, 105); doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-    if (p.tagline) doc.text(safe(p.tagline), 40, 27);
+    let yL = 27;
+    const sub = [p.brand && p.name && p.brand.trim() !== p.name ? p.name : '', p.tagline].filter(Boolean).join('  |  ');
+    if (sub) { doc.text(safe(sub), hx, yL); yL += 5; }
     const contact = [p.phone ? 'Ph: ' + p.phone : '', p.email].filter(Boolean).join('   |   ');
-    if (contact) doc.text(safe(contact), 40, 32);
-    let yL = 37;
-    if (p.address) { doc.setFontSize(8.5); doc.splitTextToSize(safe(p.address), 95).slice(0, 2).forEach(l => { doc.text(l, 40, yL); yL += 4; }); }
-    if (p.gstin || p.pan) { doc.setFontSize(8.5); doc.text(safe([p.gstin ? 'GSTIN: ' + p.gstin : '', p.pan ? 'PAN: ' + p.pan : ''].filter(Boolean).join('   ')), 40, yL); yL += 4; }
+    if (contact) { doc.text(safe(contact), hx, yL); yL += 5; }
+    if (p.address) { doc.setFontSize(8.5); doc.splitTextToSize(safe(p.address), room).slice(0, 2).forEach(l => { doc.text(l, hx, yL); yL += 4; }); }
+    if (p.gstin || p.pan) { doc.setFontSize(8.5); doc.text(safe([p.gstin ? 'GSTIN: ' + p.gstin : '', p.pan ? 'PAN: ' + p.pan : ''].filter(Boolean).join('   ')), hx, yL); yL += 4; }
     // Invoice title block
     doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'bold'); doc.setFontSize(22);
     doc.text(v.taxMode !== 'None' && p.gstin ? 'TAX INVOICE' : 'INVOICE', W - 14, 20, { align: 'right' });
@@ -1182,7 +1279,7 @@
     // Signature
     if (y > H - 45) { doc.addPage(); y = 20; }
     const sy = Math.min(Math.max(y, H - 52), H - 30);
-    doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text('For ' + safe(p.name), W - 14, sy, { align: 'right' });
+    doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text('For ' + safe(brand), W - 14, sy, { align: 'right' });
     doc.setFont('times', 'italic'); doc.setFontSize(16); doc.setTextColor(...C); doc.text(safe(p.signature || p.name), W - 14, sy + 10, { align: 'right' });
     doc.setDrawColor(148, 163, 184); doc.line(W - 70, sy + 13, W - 14, sy + 13);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(100, 116, 139); doc.text('Authorised signatory', W - 14, sy + 17.5, { align: 'right' });
@@ -1196,13 +1293,13 @@
       doc.text(safe([p.phone, p.email].filter(Boolean).join('  |  ')) + (pages > 1 ? '    Page ' + i + ' of ' + pages : ''), W - 14, H - 3.5, { align: 'right' });
     }
     const fname = `Invoice_${String(v.number).replace(/[^\w-]+/g, '_')}_${String(v.clientName).replace(/[^\w]+/g, '_').slice(0, 20)}.pdf`;
-    return { doc, filename: fname, text: invText(v), phone: v.clientPhone, email: v.clientEmail };
+    return { doc, filename: fname, text: invText(v), phone: v.clientPhone, email: v.clientEmail, fromName: brand, subject: 'Invoice ' + v.number + ' from ' + brand };
   }
 
   function invText(v) {
     const p = prof(), due = invDue(v), upi = p.upi || set().UPI_ID;
     return `Dear ${v.clientName},\n\nPlease find invoice ${v.number} dated ${fd(v.date)}.\nTotal: ${inr(v.total)}` + (v.paid ? `\nReceived: ${inr(v.paid)}\nBalance due: ${inr(due)}` : '') +
-      (v.dueDate && due ? `\nDue date: ${fd(v.dueDate)}` : '') + (due && upi ? `\n\nPay by UPI: ${upi}` : '') + `\n\nThank you,\n${p.name}` + (p.phone ? `\n${p.phone}` : '');
+      (v.dueDate && due ? `\nDue date: ${fd(v.dueDate)}` : '') + (due && upi ? `\n\nPay by UPI: ${upi}` : '') + `\n\nThank you,\n${p.name}` + (p.brand && p.brand.trim() !== p.name ? `\n${p.brand.trim()}` : '') + (p.phone ? `\n${p.phone}` : '');
   }
 
   const invById = el => P().invoices.find(x => x.id === el.dataset.id);
@@ -1211,6 +1308,7 @@
     invPdf: el => { const v = invById(el); if (!v) return; try { shareSheet(invoicePdf(v)); } catch (e) { toast(e.message, 'err'); } },
     invWa: el => { const v = invById(el); if (v) window.open(waLink(v.clientPhone, invText(v)), '_blank'); },
     invDup: el => { const v = invById(el); if (!v) return; S.invCopy = v; location.hash = '#/invoice-edit/new'; },
+    ipSaveTop: () => { const b = $('#ipSave'); if (b) b.click(); },
     invRem: el => { const v = invById(el); if (!v) return; addToPhone({ title: 'Invoice ' + v.number + ' due - ' + v.clientName, date: v.dueDate || addDays(today(), 7), allDay: true, alert: null, notes: 'Balance ' + inr(invDue(v)) + (v.clientPhone ? '\nPhone: ' + v.clientPhone : '') }); },
     invFinal: async el => { const v = invById(el); if (!v) return; try { await saveItem('invoice', Object.assign({}, v, { items: invItems(v), status: 'Unpaid' }), 'Marked as final'); FT.router(); } catch (e) { toast(e.message, 'err'); } },
     invCancel: async el => {

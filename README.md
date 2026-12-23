@@ -51,7 +51,9 @@ website is a static site hosted on Vercel.
 - **My money** (admin only, personal): income, expenses and transfers across your own accounts,
   income sources, category charts, monthly budgets, regular monthly entries, savings goals, PDF and CSV
   reports and a hide-amounts switch. Completely separate from the business figures
-- **Invoices** (admin only): freelance invoices with your name and logo (or initials), GST
+- **Invoices** (admin only): freelance invoices in your own brand: logo (or initials), brand colour
+  (8 presets or any custom colour), and a brand name separate from the business name. Colour and logo
+  save the moment you pick them, with a live preview. GST
   (CGST + SGST or IGST), discounts, amount in words, a UPI QR for the balance, bank details and signature.
   Share the PDF on WhatsApp, email or SMS, record payments (optionally added to My money as income)
 - **Install as an app**: add to the home screen on Android and iPhone, with shortcuts; or build an
@@ -114,7 +116,8 @@ Update `appsscript.json` too, and approve the new permission when you run **setu
 2. Push to GitHub and import the repo in Vercel (Framework preset: **Other**, no build command,
    output directory: root). `.vercelignore` keeps the `apps-script` folder off the website.
 3. Open the site, log in with **admin@123**, and set a new strong password when asked.
-4. In **More > Business profile**, set **Website URL** to your Vercel address so customer payment
+4. In **More > Brand & business profile**, set your **Brand name** (shown in the app, customer
+   messages, QR cards, PDFs and emails) and **Website URL** to your Vercel address so customer payment
    links work. In **More > UPI & payments**, add your UPI ID.
 
 ## Daily use
@@ -128,8 +131,8 @@ Update `appsscript.json` too, and approve the new permission when you run **setu
 - To give staff access, go to **More > Security > Staff access**. Staff can record payments and send reminders.
   Staff can use UPI collect, the scanner, calculators and the calendar, but never see your notes,
   personal money or invoices.
-- Set your invoice details once in **More > Invoices > (card icon)**: phone, email, address, GSTIN,
-  bank, UPI and logo.
+- Set your invoice look and details once in **More > Invoices > Brand & details**: logo, colour,
+  brand name, phone, email, address, GSTIN, bank and UPI.
 
 ## Recovery
 

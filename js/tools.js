@@ -39,6 +39,7 @@
       <div class="card center">
         <div class="qr-box upi-qr" id="uBox"></div>
         <div class="small muted" id="uHint"></div>
+        <div class="brand-line">${ic('badge-check')} Shown as <b>${esc(FT.brandName())}</b>${FT.isAdmin() ? ` <a href="#/settings/business">Change</a>` : ''}</div>
         <button class="btn primary block lg" id="uFull" style="margin-top:12px">${ic('maximize')} Show QR full screen</button>
         <div class="btn-grid" style="margin-top:10px">
           <button class="btn wa" id="uShare">${ic('share-2')} Share QR</button>

@@ -119,6 +119,8 @@
   const waLink = (phone, text) => `https://wa.me/${phone ? normPhone(phone) : ''}?text=${encodeURIComponent(text)}`;
   const smsLink = (phone, text) => `sms:${phone || ''}${isIOS ? '&' : '?'}body=${encodeURIComponent(text)}`;
   const set = () => (S.db && S.db.settings) || {};
+  // The brand name the admin set in More > Brand & business profile.
+  const brandName = () => String(set().BUSINESS_NAME || '').trim() || CFG.APP_NAME || 'FinTrack';
   const STATUS_CLS = { 'Active': 'st-active', 'Due Today': 'st-due', 'Overdue': 'st-overdue', 'Completed': 'st-completed' };
   const STATUS_IC = { 'Active': 'circle-dot', 'Due Today': 'calendar-clock', 'Overdue': 'triangle-alert', 'Completed': 'circle-check' };
   const pill = st => `<span class="pill ${STATUS_CLS[st] || 'st-muted'}">${ic(STATUS_IC[st] || 'circle')}${esc(st === 'Completed' ? 'Collected' : st)}</span>`;
@@ -285,6 +287,7 @@
     applyQueue();
     index();
     updateBadge(); updateNet();
+    document.title = brandName();
   }
 
   // Admin-only personal space (notes, events, money, invoices).
@@ -1617,7 +1620,7 @@
         if (!to) return toast('Enter an email', 'err');
         try {
           const b64 = await blobToB64(blob);
-          const r = await api('emailReport', { to, subject: (set().BUSINESS_NAME || 'FinTrack') + ' - ' + out.filename.replace(/\.pdf$/, '').replace(/_/g, ' '), message: out.text + '\n\nPDF attached.', filename: out.filename, base64: b64 });
+          const r = await api('emailReport', { to, subject: out.subject || (brandName() + ' - ' + out.filename.replace(/\.pdf$/, '').replace(/_/g, ' ')), message: out.text + '\n\nPDF attached.', filename: out.filename, base64: b64, fromName: out.fromName || '' });
           toast('Email sent (' + r.remaining + ' left today)');
           closeSheet();
         } catch (e) { toast(e.message, 'err'); }
@@ -1655,7 +1658,8 @@
   function viewMore() {
     const s = set(), dark = document.documentElement.dataset.theme === 'dark';
     setTop('More', { sub: s.BUSINESS_NAME });
-    view(`<div class="me-card"><div class="avatar lg">${ic(isAdmin() ? 'shield-check' : 'user')}</div><div><b>${isAdmin() ? 'Administrator' : 'Staff'}</b><small>${esc(s.BUSINESS_NAME || '')}  |  v${esc(S.db.version || '1.0')}</small></div></div>
+    view(`<div class="me-card"><div class="avatar lg">${ic(isAdmin() ? 'shield-check' : 'user')}</div><div><b>${esc(brandName())}</b><small>${isAdmin() ? 'Administrator' : 'Staff'}  |  v${esc(S.db.version || '1.0')}</small></div>
+        ${isAdmin() ? `<button class="btn sm outline me-edit" data-act="nav" data-to="#/settings/business">${ic('pencil')} Edit</button>` : ''}</div>
       <div class="sec-title">Business</div>
       <div class="menu">
         ${menuItem('file-text', 'indigo', 'Reports', 'PDF, share, email, CSV', 'data-act="nav" data-to="#/reports"')}
@@ -1677,7 +1681,7 @@
         ${menuItem('receipt-text', 'indigo', 'Invoices', 'Freelance invoices as PDF', 'data-act="nav" data-to="#/invoices"')}
       </div>` : ''}
       ${isAdmin() ? `<div class="sec-title">Admin settings</div><div class="menu">
-        ${menuItem('building-2', 'teal', 'Business profile', 'Name, contact, website URL', 'data-act="nav" data-to="#/settings/business"')}
+        ${menuItem('building-2', 'teal', 'Brand & business profile', 'Brand name on messages, QR, PDFs; contact', 'data-act="nav" data-to="#/settings/business"')}
         ${menuItem('qr-code', 'green', 'UPI & payments', s.UPI_ID || 'Not set', 'data-act="nav" data-to="#/settings/upi"')}
         ${menuItem('message-square-text', 'amber', 'Reminders & messages', 'Templates, daily email', 'data-act="nav" data-to="#/settings/messages"')}
         ${menuItem('shield-check', 'red', 'Security', 'Passwords, staff access, devices', 'data-act="nav" data-to="#/settings/security"')}
@@ -1798,18 +1802,22 @@
     const save = (keys, needPwd) => async () => {
       const settings = {};
       keys.forEach(k => { const el = $('#s_' + k); settings[k] = el.type === 'checkbox' ? (el.checked ? 'Yes' : 'No') : el.value.trim(); });
+      if ('BUSINESS_NAME' in settings && !settings.BUSINESS_NAME) return toast('Enter a brand name', 'err');
       const payload = { settings };
       if (needPwd) { payload.password = $('#s_pwd').value; if (!payload.password) return toast('Enter admin password to confirm', 'err'); }
       try { await api('saveSettings', payload); toast('Settings saved'); router(); } catch (e) { toast(e.message, 'err'); }
     };
 
     if (section === 'business') {
-      setTop('Business profile', { back: '#/more' });
-      view(`<div class="form-sec">${sf('BUSINESS_NAME', 'Business name', 'text', { req: 1 })}${sf('OWNER_NAME', 'Owner name')}${sf('OWNER_PHONE', 'Contact number', 'tel')}
+      setTop('Brand & business profile', { back: '#/more' });
+      view(`<div class="form-sec"><div class="sec-t">${ic('badge-check')} Brand</div>${sf('BUSINESS_NAME', 'Brand name', 'text', { req: 1, hint: 'Shown at the top of the app, on the login screen, in customer WhatsApp/SMS/email messages, UPI QR cards, PDF reports and emails. Invoices have their own brand in Invoices > Brand & details.' })}
+        <div class="brand-prev" id="bPrev"></div></div><div class="form-sec"><div class="sec-t">${ic('id-card')} Business details</div>${sf('OWNER_NAME', 'Owner name')}${sf('OWNER_PHONE', 'Contact number', 'tel')}
         ${ta('BUSINESS_ADDRESS', 'Address', 2)}${sf('DEFAULT_RATE', 'Default interest % / month', 'number')}
         ${sf('PUBLIC_URL', 'Website URL', 'url', { ph: 'https://yourname.vercel.app', hint: 'Used to build customer payment links. Leave blank to use this site address.' })}</div>
         <button class="btn primary block lg" id="sv">${ic('check')} Save</button>`);
       $('#sv').onclick = save(['BUSINESS_NAME', 'OWNER_NAME', 'OWNER_PHONE', 'BUSINESS_ADDRESS', 'DEFAULT_RATE', 'PUBLIC_URL']);
+      const bp = () => { const n = $('#s_BUSINESS_NAME').value.trim() || 'Your brand'; $('#bPrev').innerHTML = `<small>${ic('message-circle')} How customers will see it</small><div class="bp-msg">Dear Customer,<br>We received your payment of ₹5,000. Balance due: ₹20,000.<br><br>Thank you - <b>${esc(n)}</b></div>`; icons(); };
+      $('#s_BUSINESS_NAME').maxLength = 60; $('#s_BUSINESS_NAME').oninput = bp; bp();
     } else if (section === 'upi') {
       setTop('UPI & payments', { back: '#/more' });
       view(`<div class="form-sec"><div class="sec-t">${ic('qr-code')} Collection account</div>
@@ -2022,7 +2030,7 @@
 
   /* ---------------- extension modules (js/tools.js, js/personal.js) ---------------- */
   const FT = {
-    S, LS, CFG, $, $$, esc, ic, icons, nf, r2, inr, compact, pad, ymd, pd, today, addDays, addMonths, MON, DAYS,
+    S, LS, CFG, brandName, $, $$, esc, ic, icons, nf, r2, inr, compact, pad, ymd, pd, today, addDays, addMonths, MON, DAYS,
     fd, fds, fdt, dayName, diffDays, rel, initials, avColor, avatar, isAdmin, isIOS, normPhone, waLink, smsLink, set,
     api, setPriv, toast, sheet, closeSheet, confirmBox, setTop, view, emptyState, menuItem, fld, pwdField,
     qrCanvas, upiUrl, downloadBlob, blobToB64, copyText, shareSheet, schedule, scheduleRows, dueNow, gcalLink,
