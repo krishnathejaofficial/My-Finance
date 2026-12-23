@@ -2,7 +2,7 @@
  * - Own files: network first (so updates show immediately), cached copy when offline.
  * - CDN libraries and fonts: cached after first load.
  * - Google Apps Script API calls are never cached. */
-const VERSION = 'fintrack-v1.3.0';
+const VERSION = 'fintrack-v1.3.1';
 const CORE = ['./', 'index.html', 'pay.html', 'css/styles.css', 'js/config.js', 'js/app.js', 'js/pdf.js', 'js/tools.js', 'js/personal.js', 'js/extras.js', 'js/work.js', 'js/pay.js', 'assets/icon.svg', 'assets/icon-192.png', 'assets/icon-512.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {

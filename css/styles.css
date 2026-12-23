@@ -920,3 +920,6 @@ html.ts-xl .sheet { max-height: calc(92vh / 1.25); }
 .ms-row.done b { text-decoration: line-through; color: var(--muted); }
 .ms-edit { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-bottom: 10px; }
 .inv-sum h2 { margin: 6px 0 2px; font-size: 26px; }
+.mic-help ol { margin: 6px 0 10px; padding-left: 20px; font-size: 13.5px; line-height: 1.55; }
+.mic-help .card-h svg { color: var(--red); }
+.mh-t { display: inline-flex; align-items: center; gap: 6px; }

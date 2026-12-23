@@ -212,11 +212,36 @@
       $('#vType').onkeydown = e => { if (e.key === 'Enter') $('#vGo').click(); };
 
       let rec = null;
-      const listen = () => {
+      const micState = async () => { try { return (await navigator.permissions.query({ name: 'microphone' })).state; } catch (e) { return 'unknown'; } };
+      // Clear steps for turning the microphone on. The permission belongs to the browser (Chrome),
+      // not to the installed app, so it never appears in the phone's app permission list.
+      const showMicHelp = () => {
+        const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), host = location.host;
+        $('#vRes').innerHTML = `<div class="card mic-help"><div class="card-h"><span class="mh-t">${ic('mic-off')} Microphone is blocked</span></div>
+          ${ios ? `<ol><li>Open the <b>Settings</b> app on the iPhone.</li><li>Go to <b>Safari</b> (or <b>Apps > Safari</b>) > <b>Microphone</b> and choose <b>Allow</b> or <b>Ask</b>.</li><li>Also check <b>Settings > Privacy & Security > Speech Recognition</b> and turn it on for Safari.</li><li>Come back here and tap the mic.</li></ol>`
+          : `<p class="small">Microphone access is controlled by <b>Chrome</b>, not the app, so it does not show in the app's permission list.</p>
+          <ol><li>Open the <b>Chrome</b> app.</li><li>Tap <b>⋮</b> (top right) > <b>Settings</b> > <b>Site settings</b> > <b>Microphone</b>.</li>
+          <li>Make sure Microphone is <b>on</b>. Under <b>Blocked</b>, tap <b>${esc(host)}</b> and choose <b>Allow</b>.</li>
+          <li>Also check: phone <b>Settings > Apps > Chrome > Permissions > Microphone > Allow</b>.</li><li>Close and reopen this app, then tap the mic.</li></ol>
+          <p class="small muted">Shortcut: open this site in Chrome, tap the icon to the left of the address > <b>Permissions</b> > <b>Microphone</b> > Allow.</p>`}
+          <div class="alert info" style="margin-bottom:0">${ic('keyboard')}<div><b>Works right now without permission:</b> tap the box above, then tap the <b>mic on your keyboard</b> and say "Ramesh paid 2000 cash".</div></div>
+          <button class="btn outline block" id="vRetry" style="margin-top:10px">${ic('rotate-ccw')} Try again</button></div>`;
+        icons();
+        $('#vRetry').onclick = () => { $('#vRes').innerHTML = ''; listen(); };
+      };
+      const listen = async () => {
         if (!SR) return;
         if (rec) { try { rec.stop(); } catch (e) {} return; }
-        rec = new SR(); rec.lang = 'en-IN'; rec.interimResults = true; rec.maxAlternatives = 4; rec.continuous = false;
         const btn = $('#vMic'), st = $('#vState');
+        const state = await micState();
+        if (state === 'denied') { st.textContent = 'Microphone is blocked'; showMicHelp(); return; }
+        // First time: ask for the microphone with the normal browser prompt (needs this tap).
+        if (state === 'prompt' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          st.textContent = 'Tap "Allow" to use the microphone';
+          try { const ms = await navigator.mediaDevices.getUserMedia({ audio: true }); ms.getTracks().forEach(t => t.stop()); }
+          catch (e) { st.textContent = 'Microphone is blocked'; showMicHelp(); return; }
+        }
+        rec = new SR(); rec.lang = 'en-IN'; rec.interimResults = true; rec.maxAlternatives = 4; rec.continuous = false;
         btn.classList.add('on'); st.textContent = 'Listening... speak now';
         let finalAlts = null;
         rec.onresult = e => {
@@ -224,14 +249,19 @@
           st.textContent = '"' + r[0].transcript + '"';
           if (r.isFinal) finalAlts = Array.from(r).map(a => a.transcript);
         };
-        rec.onerror = e => { st.textContent = e.error === 'not-allowed' ? 'Microphone permission denied. Allow it in browser settings.' : e.error === 'no-speech' ? 'Did not hear anything. Tap and try again.' : 'Voice error: ' + e.error; };
+        rec.onerror = e => {
+          if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { st.textContent = 'Microphone is blocked'; showMicHelp(); return; }
+          st.textContent = e.error === 'no-speech' ? 'Did not hear anything. Tap the mic and try again.' : e.error === 'network' ? 'Voice needs internet. Check the connection and try again.' : e.error === 'aborted' ? 'Tap the mic to speak' : 'Voice error: ' + e.error;
+        };
         rec.onend = () => { btn.classList.remove('on'); rec = null; if (finalAlts) { $('#vType').value = finalAlts[0]; st.textContent = 'Tap the mic to speak again'; handle(finalAlts); } };
         try { rec.start(); if (navigator.vibrate) navigator.vibrate(30); } catch (e) { btn.classList.remove('on'); rec = null; st.textContent = 'Tap the mic to start'; }
       };
       $('#vMic').onclick = listen;
       const stop = () => { if (rec) try { rec.abort(); } catch (e) {} window.removeEventListener('hashchange', stop); };
       window.addEventListener('hashchange', stop);
-      if (voice && SR) setTimeout(listen, 350);
+      // Start by itself only when the microphone is already allowed; otherwise wait for a tap
+      // (starting without a tap is what made the browser refuse).
+      if (voice && SR) micState().then(s => { if (s === 'granted') setTimeout(listen, 300); else $('#vState').textContent = 'Tap the mic to speak'; });
     }
     FT.route(/^#\/quickpay(?:\/(voice))?$/, viewQuickPay);
     FT.nav({ quickpay: 'dashboard', appearance: 'more', latefee: 'more' });
