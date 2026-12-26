@@ -253,7 +253,7 @@
     const ai = P().aiScan;
     if (ai && ai.on && navigator.onLine) {
       try { onProg && onProg('Smart scan is reading the card', 0.3); const r = await api('readCard', { image: front, back: back || '' }, { silent: true }); return Object.assign(fromAi(r), { by: 'ai' }); }
-      catch (e) { if (/AI_OFF/.test(e.message)) { /* fall through */ } else onProg && onProg((/AI_LIMIT/.test(e.message) ? 'AI limit reached' : 'Smart scan failed') + ', using the phone reader', 0); }
+      catch (e) { if (/AI_OFF/.test(e.message)) { /* fall through */ } else onProg && onProg((/AI_LIMIT/.test(e.message) ? 'AI limit reached' : /AI_BUSY/.test(e.message) ? 'Google AI is busy' : 'Smart scan failed') + ', using the phone reader', 0); }
     }
     const a = await phoneRead(front, onProg);
     if (back) {
@@ -553,8 +553,8 @@
       ${ai.on ? '' : `<div class="card"><div class="card-h">Turn it on (free, 2 minutes)</div><ol class="steps">
         <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"><b>aistudio.google.com/apikey</b></a> and sign in with your Google account.</li>
         <li>Tap <b>Create API key</b> (accept the terms if asked). Choose any project or let it create one.</li>
-        <li>Copy the key (it starts with <b>AIza</b>) and paste it below.</li></ol></div>`}
-      <div class="form-sec"><div class="fld"><label>${ai.on ? 'Replace the key' : 'Gemini API key'}</label><div class="inp"><input id="ssKey" type="password" autocomplete="off" placeholder="AIza..." spellcheck="false"></div></div>
+        <li>Copy the key (it starts with <b>AIza</b> or <b>AQ.</b>) and paste it below.</li></ol></div>`}
+      <div class="form-sec"><div class="fld"><label>${ai.on ? 'Replace the key' : 'Gemini API key'}</label><div class="inp"><input id="ssKey" type="password" autocomplete="off" placeholder="AIza... or AQ...." spellcheck="false"></div></div>
         <button class="btn primary block" id="ssSave">${ic('check')} Save and test</button>
         ${ai.on ? `<button class="btn danger block" id="ssOff" style="margin-top:10px">${ic('power')} Turn off Smart scan</button>` : ''}</div>
       <div class="alert info">${ic('shield-check')}<div>The key is kept only in your Google Apps Script (not in the sheet, not on this phone). Card photos are sent to Google Gemini only when you scan. The free plan has a daily limit (enough for many cards a day); when it is used up, the phone reader is used instead. On the free plan Google may use the photos to improve its AI.</div></div>

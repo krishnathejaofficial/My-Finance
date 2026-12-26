@@ -2468,7 +2468,14 @@ function nextInvoiceNo_(date) {
  * SMART CARD SCAN (Google Gemini, free key from aistudio.google.com)
  * The key stays in Script Properties: it is never sent to the website.
  * ===================================================================== */
-const AI_MODELS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+// Fast, reliable models first (tested Dec 2026: 2-4 seconds per card); newer ones as backup.
+const AI_MODELS = ['gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-flash-latest'];
+// "Thinking" makes these models slow; card reading does not need it.
+function thinkCfg_(model) {
+  if (/lite/.test(model)) return null;
+  if (/2\.5/.test(model)) return { thinkingBudget: 0 };
+  return { thinkingLevel: 'low' };
+}
 
 function aiInfo_() {
   const k = props_().getProperty('GEMINI_KEY');
@@ -2478,7 +2485,8 @@ function aiInfo_() {
 function setAiKey_(req, ctx) {
   const key = String(req.key || '').trim();
   if (!key) { props_().deleteProperty('GEMINI_KEY'); props_().deleteProperty('GEMINI_MODEL'); log_(ctx.role, 'Smart scan turned off', ''); return aiInfo_(); }
-  if (!/^[A-Za-z0-9_\-]{30,60}$/.test(key)) throw err_('This does not look like a Gemini API key. Copy it again from aistudio.google.com.');
+  // Both key styles work: the older AIza... keys and the newer AQ.... keys.
+  if (!/^[A-Za-z0-9_.\-]{30,200}$/.test(key)) throw err_('This does not look like a Gemini API key. Copy it again from aistudio.google.com.');
   // Check the key with a tiny request before saving it.
   const r = gemini_(key, [{ text: 'Reply with the word OK.' }], null);
   props_().setProperty('GEMINI_KEY', key);
@@ -2494,10 +2502,16 @@ function gemini_(key, parts, schema) {
   for (let i = 0; i < models.length; i++) {
     const body = { contents: [{ role: 'user', parts: parts }], generationConfig: { temperature: 0 } };
     if (schema) { body.generationConfig.responseMimeType = 'application/json'; body.generationConfig.responseSchema = schema; }
-    const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent', {
-      method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body), muteHttpExceptions: true
-    });
-    const code = res.getResponseCode(), txt = res.getContentText();
+    const th = thinkCfg_(models[i]);
+    if (th) body.generationConfig.thinkingConfig = th;
+    const call = function () {
+      return UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent', {
+        method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body), muteHttpExceptions: true
+      });
+    };
+    let res = call(), code = res.getResponseCode(), txt = res.getContentText();
+    // A model that does not accept the thinking setting: ask again without it.
+    if (code === 400 && th && /thinking/i.test(txt)) { delete body.generationConfig.thinkingConfig; res = call(); code = res.getResponseCode(); txt = res.getContentText(); }
     if (code === 200) {
       const j = JSON.parse(txt), c = j.candidates && j.candidates[0];
       const out = c && c.content && c.content.parts ? c.content.parts.map(function (x) { return x.text || ''; }).join('') : '';
@@ -2506,10 +2520,12 @@ function gemini_(key, parts, schema) {
     }
     if (code === 400 && /API key not valid|API_KEY_INVALID/i.test(txt)) throw err_('The Gemini API key is not valid. Check it in More > Business cards > Smart scan.');
     if (code === 403) throw err_('This Gemini key is not allowed. Create a new key at aistudio.google.com.');
-    if (code === 429) throw err_('AI_LIMIT: The free AI limit is used up for now. Try again in a minute.');
+    if (code === 429) { last = '429 limit'; if (i < models.length - 1) continue; throw err_('AI_LIMIT: The free AI limit is used up for now. Try again in a minute.'); }
     last = code + ' ' + txt.slice(0, 160);
-    if (code !== 404 && !(code === 400 && /model|not found|not supported/i.test(txt))) break;
+    // Try the next model when one is busy (500/503), retired (404) or not supported for this key.
+    if (code !== 404 && code !== 500 && code !== 503 && code !== 504 && !(code === 400 && /model|not found|not supported/i.test(txt))) break;
   }
+  if (/^50/.test(last)) throw err_('AI_BUSY: Google AI is busy right now. Try again in a minute.');
   throw err_('AI scan failed (' + last + ')');
 }
 
