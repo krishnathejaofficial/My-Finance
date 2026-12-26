@@ -1,7 +1,7 @@
 /* =====================================================================
  * FinTrack - Interest & Finance Collection Manager
  * Backend : Google Apps Script (bound to a Google Sheet)
- * Version : 1.4.0
+ * Version : 1.4.1
  *
  * HOW TO INSTALL (short version - full steps in README.md)
  *  1. Create a blank Google Sheet (any name).
@@ -17,7 +17,7 @@
  * ===================================================================== */
 
 const APP_NAME = 'FinTrack';
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const SETUP_VERSION = '1.4.0';
 const DEFAULT_PASSWORD = 'admin@123';
 const SESSION_HOURS = 12;
@@ -508,7 +508,9 @@ const ACTIONS = {
   saveFile:         { role: 'admin', fn: saveFile_, lock: true },
   getFile:          { role: 'admin', fn: getFile_ },
   listFiles:        { role: 'admin', fn: listFiles_ },
-  deleteFile:       { role: 'admin', fn: deleteFile_, lock: true }
+  deleteFile:       { role: 'admin', fn: deleteFile_, lock: true },
+  readCard:         { role: 'admin', fn: readCard_ },
+  setAiKey:         { role: 'admin', fn: setAiKey_ }
 };
 
 function route_(req) {
@@ -2044,6 +2046,7 @@ function packPriv_() {
     places: readTable_(SH.PL).map(strip_),
     myCard: parseJson_(p.MY_CARD, null),
     myPhoto: p.MY_PHOTO || '',
+    aiScan: aiInfo_(),
     pfConfig: parseJson_(p.PF_CONFIG, null),
     invProfile: Object.assign({}, DEFAULT_INV_PROFILE, parseJson_(p.INV_PROFILE, {})),
     invLogo: p.INV_LOGO || '',
@@ -2459,6 +2462,102 @@ function nextInvoiceNo_(date) {
   const n = Number(props_().getProperty(key) || 0) + 1;
   props_().setProperty(key, String(n));
   return (prof.prefix || 'INV-') + y + '-' + ('00' + n).slice(-3);
+}
+
+/* =====================================================================
+ * SMART CARD SCAN (Google Gemini, free key from aistudio.google.com)
+ * The key stays in Script Properties: it is never sent to the website.
+ * ===================================================================== */
+const AI_MODELS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+
+function aiInfo_() {
+  const k = props_().getProperty('GEMINI_KEY');
+  return k ? { on: true, key: k.slice(0, 4) + '...' + k.slice(-4), model: props_().getProperty('GEMINI_MODEL') || '' } : { on: false };
+}
+
+function setAiKey_(req, ctx) {
+  const key = String(req.key || '').trim();
+  if (!key) { props_().deleteProperty('GEMINI_KEY'); props_().deleteProperty('GEMINI_MODEL'); log_(ctx.role, 'Smart scan turned off', ''); return aiInfo_(); }
+  if (!/^[A-Za-z0-9_\-]{30,60}$/.test(key)) throw err_('This does not look like a Gemini API key. Copy it again from aistudio.google.com.');
+  // Check the key with a tiny request before saving it.
+  const r = gemini_(key, [{ text: 'Reply with the word OK.' }], null);
+  props_().setProperty('GEMINI_KEY', key);
+  if (r.model) props_().setProperty('GEMINI_MODEL', r.model);
+  log_(ctx.role, 'Smart scan turned on', 'Model ' + r.model);
+  return aiInfo_();
+}
+
+function gemini_(key, parts, schema) {
+  const saved = props_().getProperty('GEMINI_MODEL');
+  const models = (saved ? [saved] : []).concat(AI_MODELS.filter(function (m) { return m !== saved; }));
+  let last = '';
+  for (let i = 0; i < models.length; i++) {
+    const body = { contents: [{ role: 'user', parts: parts }], generationConfig: { temperature: 0 } };
+    if (schema) { body.generationConfig.responseMimeType = 'application/json'; body.generationConfig.responseSchema = schema; }
+    const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent', {
+      method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body), muteHttpExceptions: true
+    });
+    const code = res.getResponseCode(), txt = res.getContentText();
+    if (code === 200) {
+      const j = JSON.parse(txt), c = j.candidates && j.candidates[0];
+      const out = c && c.content && c.content.parts ? c.content.parts.map(function (x) { return x.text || ''; }).join('') : '';
+      if (!out) throw err_('The AI could not read this photo. Try a clearer photo.');
+      return { text: out, model: models[i] };
+    }
+    if (code === 400 && /API key not valid|API_KEY_INVALID/i.test(txt)) throw err_('The Gemini API key is not valid. Check it in More > Business cards > Smart scan.');
+    if (code === 403) throw err_('This Gemini key is not allowed. Create a new key at aistudio.google.com.');
+    if (code === 429) throw err_('AI_LIMIT: The free AI limit is used up for now. Try again in a minute.');
+    last = code + ' ' + txt.slice(0, 160);
+    if (code !== 404 && !(code === 400 && /model|not found|not supported/i.test(txt))) break;
+  }
+  throw err_('AI scan failed (' + last + ')');
+}
+
+const CARD_PROMPT = 'You read business cards (visiting cards) from photos. Cards can have any design: logos, dark or coloured backgrounds, vertical layouts, several languages (English, Telugu, Hindi, Tamil and others). ' +
+  'Read every piece of text carefully and return the details as JSON. Rules: ' +
+  'name = the person on the card (not the company); if several people are printed, use the most prominent one and list the others in otherText. Keep titles like Dr. in the name. ' +
+  'company = the business / organisation / shop name. designation = job title or role. ' +
+  'phones = every phone number; for Indian numbers write +91 followed by 10 digits for mobiles, and keep the STD code for landlines (+91 416 2223344); type is mobile, landline, whatsapp, fax or toll-free. ' +
+  'emails = every email address in lower case. website = main website without spaces. address = full postal address in one line with city, state and PIN code. ' +
+  'gstin = GST number if printed. social = social media handles or links. services = a short summary of products / services printed on the card. ' +
+  'otherText = any other useful text (other names, licence numbers, timings, text in other languages). If text is not in English, write name, company, designation and address in English letters and keep the original in otherText. ' +
+  'Never guess or invent: leave a field empty if it is not printed. If two photos are given they are the front and the back of the same card.';
+const CARD_SCHEMA = {
+  type: 'OBJECT', properties: {
+    name: { type: 'STRING' }, company: { type: 'STRING' }, designation: { type: 'STRING' },
+    phones: { type: 'ARRAY', items: { type: 'OBJECT', properties: { number: { type: 'STRING' }, type: { type: 'STRING' } }, required: ['number'] } },
+    emails: { type: 'ARRAY', items: { type: 'STRING' } }, website: { type: 'STRING' }, address: { type: 'STRING' },
+    gstin: { type: 'STRING' }, social: { type: 'ARRAY', items: { type: 'STRING' } }, services: { type: 'STRING' }, otherText: { type: 'STRING' }
+  },
+  required: ['name', 'company', 'designation', 'phones', 'emails', 'website', 'address']
+};
+
+function readCard_(req) {
+  const key = props_().getProperty('GEMINI_KEY');
+  if (!key) throw err_('AI_OFF: Smart scan is not turned on.');
+  const parts = [{ text: CARD_PROMPT }];
+  [req.image, req.back].forEach(function (img) {
+    if (!img) return;
+    const m = String(img).match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) throw err_('Only JPG or PNG photos can be scanned.');
+    if (m[2].length > 4000000) throw err_('This photo is too large.');
+    parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+  });
+  if (parts.length < 2) throw err_('No photo to scan.');
+  const r = gemini_(key, parts, CARD_SCHEMA);
+  let d;
+  try { d = JSON.parse(r.text.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (e) { throw err_('The AI reply could not be read. Try again.'); }
+  const str = function (v, n) { return clean_(v, n || 300); };
+  const phones = (Array.isArray(d.phones) ? d.phones : []).slice(0, 8).map(function (p) {
+    return { number: String((p && p.number) || p || '').replace(/[^\d+]/g, '').slice(0, 16), type: str(p && p.type, 20).toLowerCase() };
+  }).filter(function (p) { return p.number.replace(/\D/g, '').length >= 6; });
+  return {
+    name: str(d.name, 150), company: str(d.company, 150), designation: str(d.designation, 120), phones: phones,
+    emails: (Array.isArray(d.emails) ? d.emails : []).map(function (e) { return str(e, 150).toLowerCase().replace(/\s+/g, ''); }).filter(function (e) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }).slice(0, 4),
+    website: str(d.website, 200).replace(/\s+/g, ''), address: str(d.address, 500), gstin: str(d.gstin, 20).toUpperCase(),
+    social: (Array.isArray(d.social) ? d.social : []).map(function (x) { return str(x, 150); }).filter(String).slice(0, 6),
+    services: str(d.services, 400), otherText: str(d.otherText, 800), model: r.model
+  };
 }
 
 /* =====================================================================

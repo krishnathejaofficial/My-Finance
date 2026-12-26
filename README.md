@@ -68,6 +68,12 @@ website is a static site hosted on Vercel.
   place where you met is saved from the phone's GPS with a Google Maps link you can copy, open or share.
   Cards save automatically while you type (and are kept on the phone if you are offline). Search, tags,
   favourites, colourful card designs, call / WhatsApp / email / directions, and save to phone contacts (.vcf)
+- **Smart scan** (optional, free): turn it on in More > Business cards > Smart scan with a free Google
+  Gemini API key from aistudio.google.com/apikey. The AI reads any card design, logo, colour or language
+  (front and back together) and also picks up GSTIN, fax, extra phones/emails and services into the notes.
+  The key stays in Apps Script Script Properties, never in the sheet or the website. Without it, or when the
+  free limit is used up, the improved phone reader is used (photo clean-up, dark-card inversion, rotated
+  vertical cards, several reading passes)
 - **My business card**: your digital card with photo, a QR code that saves your contact (or opens your
   portfolio), contact info with copy buttons, and sharing as an image or a contact file
 - **Saved places**: save the current location in one tap or with details (name, category, notes, photo,

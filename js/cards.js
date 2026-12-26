@@ -120,52 +120,151 @@
   }
   const imgData = src => fetch(src).then(r => r.blob()).then(b => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(b); })).catch(() => '');
 
-  /* ---------------- reading text from a card photo ---------------- */
-  const CO_WORDS = /\b(pvt|private|ltd|limited|llp|inc|corp|corporation|company|co\.|industries|enterprises?|solutions|technologies|technology|tech|systems|services|traders|trading|agency|agencies|associates|group|consultants|consultancy|hospital|clinic|college|university|school|institute|bank|foods|exports|imports|infra|constructions?|builders|motors|textiles|pharma|labs?|studio|media|works|stores?|mart)\b/i;
-  const DES_WORDS = /\b(ceo|cto|cfo|coo|md|founder|co-founder|director|manager|engineer|executive|officer|proprietor|partner|consultant|head|president|owner|chairman|advocate|doctor|dr\.|professor|lead|developer|designer|analyst|associate|representative|sales|marketing|accountant|architect|specialist|supervisor|agent|admin)\b/i;
-  const ADDR_WORDS = /\b(road|rd\.?|street|st\.|nagar|colony|floor|building|bldg|complex|sector|plot|near|opp\.?|main|cross|layout|district|dist\.?|india|tamil nadu|andhra|telangana|karnataka|kerala|maharashtra|mumbai|chennai|bangalore|bengaluru|hyderabad|delhi|vellore|tirupati|pune|kolkata|door|no\.|h\.no|village|mandal|taluk|post|p\.o)\b/i;
+  /* ---------------- reading a card photo ----------------
+   * 1. Smart scan: Google Gemini through your Apps Script (understands any design and language).
+   * 2. Phone reader (fallback, works without a key): cleans the photo, reads it in several
+   *    passes (normal, inverted for dark cards, rotated) and picks fields with layout rules. */
+  const CO_WORDS = /\b(pvt|private|ltd|limited|llp|inc|corp|corporation|company|co\.|industries|enterprises?|solutions|technologies|technology|tech|systems|services|traders|trading|agency|agencies|associates|group|consultants|consultancy|hospitals?|clinic|diagnostics|college|university|school|academy|institute|bank|foods|exports|imports|infra|constructions?|builders|developers|motors|automobiles|textiles|silks|jewell?ers|pharma|pharmaceuticals|medicals?|labs?|laboratories|studio|media|works|stores?|mart|electricals?|electronics|hardwares?|furniture|interiors|logistics|travels|tours|hotels?|restaurant|caterers|printers|digital|software|networks|realty|estates|properties|finance|financial|insurance|chemicals|engineering|steels?|plastics|packaging|agro|farms|dairy)\b/i;
+  const DES_WORDS = /\b(ceo|cto|cfo|coo|cmo|md|gm|agm|dgm|founder|co-?founder|director|manager|engineer|executive|officer|proprietor|propriter|partner|consultant|head|president|vice|owner|chairman|chairperson|advocate|lawyer|doctor|surgeon|physician|professor|lecturer|teacher|principal|lead|developer|designer|analyst|associate|representative|sales|marketing|accountant|auditor|architect|specialist|supervisor|agent|admin|administrator|secretary|coordinator|trainer|technician|contractor|dealer|distributor|advisor|adviser|chartered|cs|ca|hr|it)\b/i;
+  const ADDR_WORDS = /\b(road|rd\.?|street|st\.|nagar|colony|floor|flr|building|bldg|complex|tower|plaza|sector|plot|near|opp\.?|opposite|main|cross|layout|district|dist\.?|india|tamil ?nadu|andhra|pradesh|telangana|karnataka|kerala|maharashtra|gujarat|mumbai|chennai|bangalore|bengaluru|hyderabad|secunderabad|delhi|vellore|tirupati|nellore|vijayawada|visakhapatnam|vizag|guntur|pune|kolkata|coimbatore|madurai|door|no\.|h\.? ?no|d\.? ?no|village|mandal|taluk|post|p\.o|pin|pincode|highway|bypass|junction|circle|market|bazaar|lane|avenue|block|phase|estate|industrial)\b/i;
+  const SKIP_WORDS = /\b(fax|gstin|gst no|pan no|cin|tin)\b/i;
+  const GSTIN_RE = /\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b/;
+
+  // A sharper copy of the photo just for reading (the saved copy is smaller to fit the sheet).
+  async function scanCopy(file) {
+    const bmp = await createImageBitmap(file), sc = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * sc); cv.height = Math.round(bmp.height * sc);
+    const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(bmp, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/jpeg', 0.92);
+  }
+  // OCR often reads O for 0, l or I for 1 inside numbers.
+  const fixDigits = t => t.replace(/[0-9OoIlSB()+.\s-]{9,}/g, m => (m.replace(/\D/g, '').length >= 6 ? m.replace(/[Oo]/g, '0').replace(/[Il]/g, '1').replace(/S/g, '5').replace(/B/g, '8') : m));
   function parseCardText(data) {
-    let lines = (data.lines || []).map(l => ({ t: String(l.text || '').replace(/\s+/g, ' ').trim(), h: l.bbox ? l.bbox.y1 - l.bbox.y0 : 0 }));
-    if (!lines.length) lines = String(data.text || '').split('\n').map(t => ({ t: t.trim(), h: 0 }));
-    lines = lines.filter(l => l.t.replace(/[^a-z0-9]/ig, '').length >= 2);
-    const out = { phones: [] };
+    let lines = (data.lines || []).map(l => ({ t: String(l.text || '').replace(/\s+/g, ' ').trim(), h: l.bbox ? l.bbox.y1 - l.bbox.y0 : 0, c: l.confidence == null ? 80 : l.confidence }));
+    if (!lines.length) lines = String(data.text || '').split('\n').map(t => ({ t: t.trim(), h: 0, c: 80 }));
+    lines = lines.map(l => Object.assign(l, { t: l.t.replace(/^[^a-z0-9+(@]+|[^a-z0-9).]+$/ig, '').trim() })).filter(l => l.t.replace(/[^a-z0-9]/ig, '').length >= 2 && l.c >= 25);
+    const out = { phones: [], emails: [], social: [], extra: [] };
     const used = new Set();
     lines.forEach((l, i) => {
-      const t = l.t.replace(/\s*@\s*/g, '@');
-      const em = t.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i);
-      if (em && !out.email) { out.email = em[0].toLowerCase(); used.add(i); }
-      const web = t.replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/ig, '').match(/(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|org|net|co|io|biz|info|edu|app|dev|gov)(?:\.[a-z]{2})?(?:\/\S*)?/i);
+      const raw = l.t, t = fixDigits(raw.replace(/\s*(@|\(at\)|\[at\])\s*/gi, '@').replace(/©/g, '@').replace(/\.c[o0]rn\b/gi, '.com').replace(/\.c[o0]\.1n\b/gi, '.co.in').replace(/\s*\.\s*(com|in|org|net|co)\b/ig, '.$1'));
+      const g = t.toUpperCase().replace(/\s/g, '').match(GSTIN_RE);
+      if (g) { out.gstin = g[0]; used.add(i); return; }
+      (t.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/ig) || []).forEach(e => { e = e.toLowerCase(); if (out.emails.indexOf(e) < 0) out.emails.push(e); used.add(i); });
+      const soc = t.match(/(?:instagram|insta|facebook|fb|linkedin|twitter|x\.com|youtube)[\s.:/@-]*[\w./@-]+/i);
+      if (soc) { out.social.push(soc[0]); used.add(i); }
+      const web = t.replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/ig, '').match(/(?:https?:\/\/)?(?:www\.)?[a-z0-9-]{2,}(?:\.[a-z0-9-]+)*\.(?:com|in|org|net|co|io|biz|info|edu|app|dev|gov|store|shop|online|tech)(?:\.[a-z]{2})?(?:\/\S*)?/i);
       if (web && !out.website && !/^\d/.test(web[0])) { out.website = web[0].replace(/[.,;]+$/, '').toLowerCase(); used.add(i); }
-      const nums = t.match(/(?:\+?\s?91[\s.-]?)?\(?\d[\d\s().-]{7,15}\d/g) || [];
-      nums.forEach(n => {
+      if (SKIP_WORDS.test(raw) && !/mob|cell|ph|tel/i.test(raw)) { used.add(i); out.extra.push(raw); return; }
+      (t.match(/(?:\+?\s?91[\s.-]?)?\(?\d[\d\s().-]{7,15}\d/g) || []).forEach(n => {
         let d = n.replace(/\D/g, '');
         if (d.length === 12 && d.indexOf('91') === 0) d = d.slice(2);
-        const okLen = d.length === 10 || (d.length === 11 && d[0] === '0');
+        if (d.length === 13 && d.indexOf('910') === 0) d = d.slice(2);
+        const okLen = (d.length === 10 && /^[6-9]/.test(d)) || (d.length === 11 && d[0] === '0') || (d.length >= 10 && d.length <= 11 && /^1800/.test(d));
         if (okLen && out.phones.indexOf(d) < 0 && !/^(\d)\1+$/.test(d)) { out.phones.push(d); used.add(i); }
       });
+      if (/\b\d{6}\b/.test(t) && !out.phones.some(p => t.replace(/\D/g, '').indexOf(p) >= 0) && ADDR_WORDS.test(t)) { /* address with PIN, handled below */ }
     });
-    const clean = t => t.replace(/^(name|company|designation|address|addr|add|office|mob(ile)?|ph(one)?|tel|cell|e-?mail|web(site)?)\s*[:.-]\s*/i, '').replace(/[|]+/g, ' ').trim();
-    const free = lines.map((l, i) => Object.assign({ i }, l, { t: clean(l.t) })).filter(l => !used.has(l.i));
-    const des = free.find(l => DES_WORDS.test(l.t) && l.t.length < 60);
+    const clean = t => t.replace(/^(name|company|designation|address|addr|add|office|regd\.? office|branch|works|factory|mob(ile)?|ph(one)?|tel|cell|e-?mail|web(site)?)\s*[:.-]\s*/i, '').replace(/[|]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    const free = lines.map((l, i) => Object.assign({ i }, l, { t: clean(l.t) })).filter(l => !used.has(l.i) && l.t.length >= 2);
+    const email = out.emails[0] || '', local = email.split('@')[0] || '', domain = (email.split('@')[1] || out.website || '').replace(/^www\./, '').split('.')[0] || '';
+    const squash = t => lc(t).replace(/[^a-z]/g, '');
+    const isGenericMail = /^(info|sales|contact|admin|office|support|hello|enquiry|enquiries|mail|accounts|hr|care|service)$/.test(local);
+    const genericDomain = /^(gmail|yahoo|outlook|hotmail|rediffmail|ymail|live|icloud|protonmail)$/.test(domain);
+    // Designation
+    const des = free.find(l => DES_WORDS.test(l.t) && l.t.length < 60 && !CO_WORDS.test(l.t));
     if (des) { out.designation = des.t; used.add(des.i); }
-    const co = free.find(l => !used.has(l.i) && CO_WORDS.test(l.t));
+    // Company: matches the email/web domain, or has a company word, or is the biggest remaining text
+    let co = null;
+    if (domain && !genericDomain && domain.length >= 4) co = free.find(l => !used.has(l.i) && squash(l.t).length >= 4 && (squash(l.t).indexOf(domain.slice(0, 6)) >= 0 || domain.indexOf(squash(l.t).slice(0, 6)) >= 0));
+    if (!co) co = free.find(l => !used.has(l.i) && CO_WORDS.test(l.t) && l.t.length <= 80);
     if (co) { out.company = co.t; used.add(co.i); }
-    const addr = free.filter(l => !used.has(l.i) && (ADDR_WORDS.test(l.t) || /\b\d{6}\b/.test(l.t) || /\d+[/-]\d+/.test(l.t)));
-    if (addr.length) { out.address = addr.map(l => l.t).join(', ').replace(/\s*,\s*,/g, ','); addr.forEach(l => used.add(l.i)); }
-    const nameC = free.filter(l => !used.has(l.i) && /^[a-z .'-]{3,40}$/i.test(l.t) && l.t.split(' ').length <= 4 && /[a-z]{2}/i.test(l.t));
-    nameC.sort((a, b) => b.h - a.h || a.i - b.i);
-    if (nameC[0]) { out.name = nameC[0].t.replace(/\b([a-z])([a-z]*)/gi, (m, a, b) => m === m.toUpperCase() && m.length > 3 ? a + b.toLowerCase() : m); used.add(nameC[0].i); }
+    // Address lines
+    const addr = free.filter(l => !used.has(l.i) && (ADDR_WORDS.test(l.t) || /\b\d{3}\s?\d{3}\b/.test(l.t) || /\d+[/-]\d+/.test(l.t) || /,.*,/.test(l.t)) && !(DES_WORDS.test(l.t) && l.t.length < 30));
+    if (addr.length) { out.address = addr.map(l => l.t.replace(/[,\s]+$/, '')).join(', '); addr.forEach(l => used.add(l.i)); }
+    // Name: matches the email name, else the largest short line of words
+    const nameC = free.filter(l => !used.has(l.i) && /^(dr\.?|mr\.?|mrs\.?|ms\.?|er\.?|ca\.?|prof\.?)?\s?[a-z .'-]{3,40}$/i.test(l.t) && l.t.split(' ').length <= 5 && /[a-z]{2}/i.test(l.t) && !CO_WORDS.test(l.t));
+    let nm = null;
+    if (local && !isGenericMail) { const lt = squash(local); nm = nameC.find(l => { const w = lc(l.t).split(/[\s.]+/).filter(x => x.length >= 3); return w.some(x => lt.indexOf(x) >= 0); }); }
+    if (!nm) { nameC.sort((a, b) => b.h - a.h || a.i - b.i); nm = nameC[0]; }
+    if (nm) { out.name = nm.t.replace(/\b([a-z])([a-z]*)\b/gi, (m, a, b2) => (m === m.toUpperCase() && m.length > 3 ? a + b2.toLowerCase() : m)); used.add(nm.i); }
     if (!out.company) {
       const rest = free.filter(l => !used.has(l.i) && /[a-z]{3}/i.test(l.t) && l.t.length <= 60).sort((a, b) => b.h - a.h || a.i - b.i);
-      if (rest[0]) out.company = rest[0].t;
+      if (rest[0]) { out.company = rest[0].t; used.add(rest[0].i); }
     }
-    out.phone = out.phones[0] || ''; out.phone2 = out.phones[1] || '';
+    if (!out.designation) { const d2 = free.find(l => !used.has(l.i) && l.t.length < 40 && /^[a-z .&,/-]+$/i.test(l.t) && l.i === (nm ? nm.i + 1 : -9)); if (d2) { out.designation = d2.t; used.add(d2.i); } }
+    out.phone = out.phones[0] || ''; out.phone2 = out.phones[1] || ''; out.email = out.emails[0] || '';
     return out;
   }
-  async function readCard(dataUrl, onProg) {
+
+  // Photo clean-up for the phone reader: bigger, grey, stretched contrast, dark cards inverted.
+  function prep(img, rot) {
+    const w0 = img.width || img.naturalWidth, h0 = img.height || img.naturalHeight, sc = Math.min(2.5, 2000 / Math.max(w0, h0));
+    const w = Math.round(w0 * sc), h = Math.round(h0 * sc), sw = rot % 180 ? h : w, sh = rot % 180 ? w : h;
+    const cv = document.createElement('canvas'); cv.width = sw; cv.height = sh; const x = cv.getContext('2d');
+    x.translate(sw / 2, sh / 2); x.rotate(rot * Math.PI / 180); x.drawImage(img, -w / 2, -h / 2, w, h); x.setTransform(1, 0, 0, 1, 0, 0);
+    const d = x.getImageData(0, 0, sw, sh), p = d.data, hist = new Array(256).fill(0);
+    for (let i = 0; i < p.length; i += 4) { const g = (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) | 0; p[i] = g; hist[g]++; }
+    const n = p.length / 4; let lo = 0, hi = 255, acc = 0, sum = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; sum += v * hist[v]; if (acc < n * 0.02) lo = v; }
+    acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc < n * 0.02) hi = v; }
+    const inv = sum / n < 120, span = Math.max(30, hi - lo);
+    for (let i = 0; i < p.length; i += 4) { let g = Math.max(0, Math.min(255, (p[i] - lo) * 255 / span)); if (inv) g = 255 - g; p[i] = p[i + 1] = p[i + 2] = g; }
+    x.putImageData(d, 0, 0);
+    return cv;
+  }
+  let worker = null, progFn = null;
+  async function ocrWorker(onProg) {
+    progFn = onProg;
     await loadJs(TESS);
-    const r = await window.Tesseract.recognize(dataUrl, 'eng', { logger: m => { if (onProg && m.status) onProg(m.status, m.progress || 0); } });
-    return parseCardText(r.data || {});
+    if (!worker) worker = window.Tesseract.createWorker('eng', 1, { logger: m => { if (progFn && m.status === 'recognizing text') progFn('Reading text', m.progress || 0); } }).catch(e => { worker = null; throw e; });
+    return worker;
+  }
+  async function phoneRead(dataUrl, onProg) {
+    const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Could not open the photo.')); im.src = dataUrl; });
+    onProg && onProg('Loading the reader', 0);
+    const w = await ocrWorker(onProg);
+    const run = async (rot, psm) => { await w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1' }); const r = await w.recognize(prep(img, rot)); return r.data; };
+    const portrait = (img.naturalHeight || img.height) > (img.naturalWidth || img.width) * 1.15;
+    let best = null;
+    const tries = portrait ? [[0, '11'], [90, '11'], [270, '11']] : [[0, '11'], [0, '3']];
+    for (let k = 0; k < tries.length; k++) {
+      onProg && onProg('Reading pass ' + (k + 1) + ' of ' + tries.length, k / tries.length);
+      const d = await run(tries[k][0], tries[k][1]);
+      const words = (d.words || []).filter(x => x.confidence > 40).length;
+      const score = (d.confidence || 0) * Math.log(2 + words);
+      if (!best || score > best.score) best = { d, score };
+      if (!portrait && d.confidence > 80 && k === 0) break;
+    }
+    return parseCardText(best.d || {});
+  }
+  // Smart scan result into the same shape as the phone reader.
+  function fromAi(r) {
+    const ph = (r.phones || []).slice().sort((a, b) => (a.type === 'fax') - (b.type === 'fax') || (b.type === 'mobile' || b.type === 'whatsapp') - (a.type === 'mobile' || a.type === 'whatsapp'));
+    const nums = ph.filter(p => p.type !== 'fax').map(p => p.number);
+    const extra = [];
+    if (ph.some(p => p.type === 'fax')) extra.push('Fax: ' + ph.filter(p => p.type === 'fax').map(p => p.number).join(', '));
+    if (nums.length > 2) extra.push('More phones: ' + nums.slice(2).join(', '));
+    if ((r.emails || []).length > 1) extra.push('More emails: ' + r.emails.slice(1).join(', '));
+    if (r.services) extra.push('Services: ' + r.services);
+    if (r.otherText) extra.push(r.otherText);
+    return { name: r.name, company: r.company, designation: r.designation, phone: nums[0] || '', phone2: nums[1] || '', email: (r.emails || [])[0] || '', website: r.website, address: r.address, gstin: r.gstin, social: r.social || [], extra };
+  }
+  async function readCard(front, back, onProg) {
+    const ai = P().aiScan;
+    if (ai && ai.on && navigator.onLine) {
+      try { onProg && onProg('Smart scan is reading the card', 0.3); const r = await api('readCard', { image: front, back: back || '' }, { silent: true }); return Object.assign(fromAi(r), { by: 'ai' }); }
+      catch (e) { if (/AI_OFF/.test(e.message)) { /* fall through */ } else onProg && onProg((/AI_LIMIT/.test(e.message) ? 'AI limit reached' : 'Smart scan failed') + ', using the phone reader', 0); }
+    }
+    const a = await phoneRead(front, onProg);
+    if (back) {
+      const b = await phoneRead(back, onProg);
+      ['name', 'company', 'designation', 'website', 'address', 'gstin'].forEach(k => { if (!a[k] && b[k]) a[k] = b[k]; });
+      a.phones = a.phones.concat(b.phones.filter(x => a.phones.indexOf(x) < 0)); a.emails = a.emails.concat(b.emails.filter(x => a.emails.indexOf(x) < 0));
+      a.phone = a.phones[0] || ''; a.phone2 = a.phones[1] || ''; a.email = a.emails[0] || ''; a.social = a.social.concat(b.social); a.extra = a.extra.concat(b.extra);
+    }
+    if (a.emails.length > 1) a.extra.push('More emails: ' + a.emails.slice(1).join(', '));
+    if (a.phones.length > 2) a.extra.push('More phones: ' + a.phones.slice(2).join(', '));
+    return Object.assign(a, { by: 'phone' });
   }
 
   /* ---------------- business card design ---------------- */
@@ -196,7 +295,8 @@
     const tags = {}; all.forEach(c => String(c.tags || '').split(',').map(x => x.trim()).filter(Boolean).forEach(x => { tags[x] = (tags[x] || 0) + 1; }));
     const topTags = Object.keys(tags).sort((a, b) => tags[b] - tags[a]).slice(0, 6);
     setTop('Business cards', { back: '#/more', sub: all.length + ' saved', actions: [['id-card', 'nav:#/mycard'], ['plus', 'nav:#/card-edit/new']] });
-    view(`<section class="bc-hero"><div><b>Met someone new?</b><small>Take a photo of their card. Name, phone and email are read from it, and the place you met is saved.</small></div>
+    view(`<section class="bc-hero"><div><b>Met someone new?</b><small>Take a photo of their card. Name, phone and email are read from it, and the place you met is saved.</small>
+        <a class="ss-chip" href="#/smartscan">${ic('sparkles')} Smart scan: ${(P().aiScan || {}).on ? 'On' : 'Off, tap to turn on'}</a></div>
         <div class="btn-grid"><button class="btn primary" data-act="bcScan">${ic('scan-text')} Scan card</button><button class="btn outline light" data-act="nav" data-to="#/card-edit/new">${ic('pen-line')} Type details</button></div></section>
       ${draft && draft.data && !draft.id ? `<div class="alert warn">${ic('cloud-off')}<div><b>Unsaved card: ${esc(draft.data.name || draft.data.company || 'no name')}</b><br><a href="#/card-edit/new">Open and save it</a></div></div>` : ''}
       <a class="mycard-strip" href="#/mycard"><img src="${esc(myPhoto())}" alt=""><div><b>My business card</b><small>Show QR or share your card</small></div>${ic('chevron-right')}</a>
@@ -281,7 +381,8 @@
       <div id="bcPrev"></div>
       <div class="form-sec editing"><div class="sec-t">${ic('scan-text')} Card photo <small class="muted">optional, text is read from it</small></div>
         <div class="photo-pair">${['front', 'back'].map(s => `<label class="photo-slot" id="ps_${s}"><input type="file" accept="image/*" capture="environment" data-side="${s}" hidden><span class="ps-in">${ic('camera')}<b>${s === 'front' ? 'Front' : 'Back'}</b></span></label>`).join('')}</div>
-        <div class="small muted" id="ocrMsg"></div></div>
+        <div class="small muted" id="ocrMsg">${(P().aiScan || {}).on ? `${ic('sparkles')} Smart scan is on: any card design or language.` : `${ic('scan-text')} Read on the phone. <a href="#/smartscan">Turn on Smart scan</a> for best results.`}</div>
+        <button type="button" class="btn sm outline" id="ocrRe" ${c.photoId || c.photoBackId ? '' : 'hidden'}>${ic('refresh-cw')} Scan again</button></div>
       <div class="form-sec"><div class="sec-t">${ic('user')} Details</div>
         ${f('name', 'Name', 'text', 'maxlength="150" autocapitalize="words"')}${f('company', 'Company / Organisation / Business', 'text', 'maxlength="150"')}${f('designation', 'Designation', 'text', 'maxlength="120" placeholder="e.g. Sales Manager"')}
         <div class="grid2">${f('phone', 'Phone', 'tel', 'inputmode="tel"')}${f('phone2', 'Other phone', 'tel', 'inputmode="tel"')}</div>
@@ -388,27 +489,45 @@
     // New card: save the place where you are right now.
     if (!cur && !c.location && !c.mapUrl) useNow(true);
 
-    // Photos + reading the text
-    const scan = async dataUrl => {
-      const msg = $('#ocrMsg');
-      msg.innerHTML = `${ic('loader')} Reading the card... (first time downloads the reader, about 10 MB)`; icons();
+    // Photos + reading the text. Fields filled by a scan can be replaced by a later scan;
+    // anything you type yourself is never overwritten.
+    const imgs = { front: S.bcScanHi || pend.front, back: null }, scanned = new Set(); S.bcScanHi = null;
+    fields.forEach(el => el.addEventListener('input', () => { scanned.delete(el.dataset.k); el.classList.remove('scanned'); }));
+    const photoOf = async s => imgs[s] || ((s === 'front' ? c.photoId : c.photoBackId) ? (imgs[s] = (await api('getFile', { id: s === 'front' ? c.photoId : c.photoBackId }, { silent: true })).data) : null);
+    const setMsg = h => { const m = $('#ocrMsg'); if (m) { m.innerHTML = h; icons(); } };
+    let scanning = false;
+    const scan = async () => {
+      if (scanning) return; scanning = true;
       try {
-        const r = await readCard(dataUrl, (s, p) => { if (s === 'recognizing text' && $('#ocrMsg')) $('#ocrMsg').innerHTML = `${ic('loader')} Reading text ${Math.round(p * 100)}%`; });
+        const front = await photoOf('front'), back = await photoOf('back');
+        if (!front && !back) { setMsg(`${ic('camera')} Take a photo of the card first.`); return; }
+        setMsg(`${ic('loader')} Reading the card...`);
+        const r = await readCard(front || back, front ? back : null, (st2, pr) => setMsg(`${ic('loader')} ${esc(st2)}${pr ? ' ' + Math.round(pr * 100) + '%' : ''}...`));
         let n = 0;
-        ['name', 'company', 'designation', 'phone', 'phone2', 'email', 'website', 'address'].forEach(k => { const el = fields.find(x => x.dataset.k === k); if (r[k] && el && !el.value.trim()) { el.value = r[k]; n++; } });
-        if (!$('#ocrMsg')) return;
-        $('#ocrMsg').innerHTML = n ? `${ic('circle-check')} Filled ${n} field${n > 1 ? 's' : ''} from the card. Please check them.` : `${ic('circle-help')} Could not read clear text. Type the details or retake the photo in good light.`;
-        icons(); change();
-      } catch (e) { if ($('#ocrMsg')) $('#ocrMsg').innerHTML = `${ic('circle-alert')} ${esc(e.message)} You can type the details.`; icons(); }
+        ['name', 'company', 'designation', 'phone', 'phone2', 'email', 'website', 'address'].forEach(k => {
+          const el = fields.find(x => x.dataset.k === k); if (!el || !r[k]) return;
+          if (!el.value.trim() || scanned.has(k)) { if (el.value !== r[k]) n++; el.value = r[k]; scanned.add(k); el.classList.add('scanned'); }
+        });
+        const extra = [r.gstin ? 'GSTIN: ' + r.gstin : '', (r.social || []).length ? 'Social: ' + r.social.join(', ') : ''].concat(r.extra || []).filter(Boolean);
+        const notes = fields.find(x => x.dataset.k === 'notes');
+        if (extra.length && notes) { const block = 'From the card:\n' + extra.join('\n'); notes.value = notes.value.replace(/From the card:\n[\s\S]*$/, '').trim(); notes.value = (notes.value ? notes.value + '\n\n' : '') + block; }
+        const by = r.by === 'ai' ? 'Smart scan' : 'Phone reader';
+        setMsg(n ? `${ic('circle-check')} ${by} filled ${n} field${n > 1 ? 's' : ''} (highlighted). Please check them.${r.by !== 'ai' && !(P().aiScan || {}).on ? ` <a href="#/smartscan">Turn on Smart scan</a> for any card design.` : ''}`
+          : `${ic('circle-help')} ${by} could not find details. Retake the photo flat, filling the frame, in good light${r.by !== 'ai' && !(P().aiScan || {}).on ? `, or <a href="#/smartscan">turn on Smart scan</a>` : ''}.`);
+        const rb = $('#ocrRe'); if (rb) rb.hidden = false;
+        change();
+      } catch (e) { setMsg(`${ic('circle-alert')} ${esc(e.message)} You can type the details.`); }
+      finally { scanning = false; }
     };
     $$('.photo-slot input').forEach(inp => inp.onchange = async e => {
       const file = e.target.files[0]; if (!file) return; const s = e.target.dataset.side;
-      try { pend[s] = await FT.photoData(file); slot(s); dirty = true; if (s === 'front') scan(pend.front); else change(); }
+      try { pend[s] = await FT.photoData(file); imgs[s] = await scanCopy(file).catch(() => pend[s]); slot(s); dirty = true; scan(); }
       catch (er) { toast(er.message, 'err'); }
       e.target.value = '';
     });
+    $('#ocrRe').onclick = () => scan();
     slot('front'); slot('back');
-    if (autoScan && pend.front) { dirty = true; scan(pend.front); }
+    if (autoScan && pend.front) { dirty = true; scan(); }
 
     $('#bcDone').onclick = async () => {
       collect();
@@ -420,6 +539,31 @@
     const leave = () => { window.removeEventListener('hashchange', leave); if (dirty || pend.front || pend.back) flush(); };
     window.addEventListener('hashchange', leave);
     prev();
+  }
+
+  /* =====================================================================
+   * SMART SCAN SETTINGS (free Google Gemini key, stored only in Apps Script)
+   * ===================================================================== */
+  function viewSmartScan() {
+    if (!guard('Smart scan')) return;
+    const ai = P().aiScan || {};
+    setTop('Smart scan', { back: '#/cards', sub: ai.on ? 'On' : 'Off' });
+    view(`<div class="card ss-head ${ai.on ? 'on' : ''}"><span class="pi-ic ${ai.on ? 'c-green' : 'c-violet'}">${ic('sparkles')}</span><div><b>${ai.on ? 'Smart scan is on' : 'Read any business card correctly'}</b>
+        <small>${ai.on ? 'Key ' + esc(ai.key) + (ai.model ? '  |  ' + esc(ai.model) : '') : 'Uses Google Gemini AI to understand every card design, logo, colour and language (English, Telugu, Hindi, Tamil...).'}</small></div></div>
+      ${ai.on ? '' : `<div class="card"><div class="card-h">Turn it on (free, 2 minutes)</div><ol class="steps">
+        <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"><b>aistudio.google.com/apikey</b></a> and sign in with your Google account.</li>
+        <li>Tap <b>Create API key</b> (accept the terms if asked). Choose any project or let it create one.</li>
+        <li>Copy the key (it starts with <b>AIza</b>) and paste it below.</li></ol></div>`}
+      <div class="form-sec"><div class="fld"><label>${ai.on ? 'Replace the key' : 'Gemini API key'}</label><div class="inp"><input id="ssKey" type="password" autocomplete="off" placeholder="AIza..." spellcheck="false"></div></div>
+        <button class="btn primary block" id="ssSave">${ic('check')} Save and test</button>
+        ${ai.on ? `<button class="btn danger block" id="ssOff" style="margin-top:10px">${ic('power')} Turn off Smart scan</button>` : ''}</div>
+      <div class="alert info">${ic('shield-check')}<div>The key is kept only in your Google Apps Script (not in the sheet, not on this phone). Card photos are sent to Google Gemini only when you scan. The free plan has a daily limit (enough for many cards a day); when it is used up, the phone reader is used instead. On the free plan Google may use the photos to improve its AI.</div></div>
+      <div class="small muted" style="margin:4px 2px">Without Smart scan, cards are read on the phone (works offline after the first time, but struggles with fancy designs).</div>`);
+    $('#ssSave').onclick = async () => {
+      const key = $('#ssKey').value.trim(); if (!key) return toast('Paste the API key', 'err');
+      try { await api('setAiKey', { key }); await I().ensurePriv(true); toast('Smart scan is on'); FT.router(); } catch (e) { toast(e.message, 'err'); }
+    };
+    const off = $('#ssOff'); if (off) off.onclick = async () => { if (!await confirmBox('Turn off Smart scan?', 'Cards will be read on the phone instead.', { ok: 'Turn off', danger: true })) return; try { await api('setAiKey', { key: '' }); await I().ensurePriv(true); toast('Smart scan turned off'); FT.router(); } catch (e) { toast(e.message, 'err'); } };
   }
 
   /* =====================================================================
@@ -702,7 +846,7 @@
     bcF: el => { S.bcF = el.dataset.v; viewCards(); icons(); },
     bcScan: () => {
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.capture = 'environment';
-      inp.onchange = async () => { const f = inp.files[0]; if (!f) return; try { S.bcScanPhoto = await FT.photoData(f); LS.del(draftKey); if (location.hash === '#/card-edit/new') FT.router(); else location.hash = '#/card-edit/new'; } catch (e) { toast(e.message, 'err'); } };
+      inp.onchange = async () => { const f = inp.files[0]; if (!f) return; try { S.bcScanPhoto = await FT.photoData(f); S.bcScanHi = await scanCopy(f).catch(() => null); LS.del(draftKey); if (location.hash === '#/card-edit/new') FT.router(); else location.hash = '#/card-edit/new'; } catch (e) { toast(e.message, 'err'); } };
       inp.click();
     },
     bcCopy: el => copyText(el.dataset.v),
@@ -750,11 +894,12 @@
   FT.route(/^#\/cards$/, viewCards);
   FT.route(/^#\/card\/(.+)$/, viewCard);
   FT.route(/^#\/card-edit\/(.+)$/, viewCardEdit);
+  FT.route(/^#\/smartscan$/, viewSmartScan);
   FT.route(/^#\/mycard$/, viewMyCard);
   FT.route(/^#\/mycard-edit$/, viewMyCardEdit);
   FT.route(/^#\/places$/, viewPlaces);
   FT.route(/^#\/place\/(.+)$/, viewPlace);
   FT.route(/^#\/place-edit\/(.+)$/, viewPlaceEdit);
-  FT.nav({ cards: 'more', card: 'more', 'card-edit': 'more', mycard: 'more', 'mycard-edit': 'more', places: 'more', place: 'more', 'place-edit': 'more' });
-  Object.assign(FT, { parseCardText, parseLoc, vcard });
+  FT.nav({ smartscan: 'more', cards: 'more', card: 'more', 'card-edit': 'more', mycard: 'more', 'mycard-edit': 'more', places: 'more', place: 'more', 'place-edit': 'more' });
+  Object.assign(FT, { parseCardText, parseLoc, vcard, phoneRead });
 });

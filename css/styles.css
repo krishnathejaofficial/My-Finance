@@ -1021,3 +1021,12 @@ html.ts-xl .sheet { max-height: calc(92vh / 1.25); }
 .pin svg { transform: rotate(45deg); width: 15px; height: 15px; color: #fff; }
 .leaflet-popup-content { font-family: inherit; font-size: 13px; }
 [data-theme="dark"] .leaflet-tile-pane { filter: brightness(.75) contrast(1.1) saturate(.85); }
+/* smart scan */
+.ss-chip { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 4px 10px; border-radius: 99px; background: rgba(255,255,255,.18); color: #fff; font-size: 12px; font-weight: 700; text-decoration: none; }
+.ss-chip svg { width: 13px; height: 13px; }
+.ss-head { display: flex; gap: 12px; align-items: center; } .ss-head div { display: flex; flex-direction: column; gap: 2px; } .ss-head small { color: var(--muted); line-height: 1.4; }
+.ss-head.on { border: 1.5px solid var(--green); }
+.steps { margin: 4px 0 0; padding-left: 20px; line-height: 1.6; font-size: 14px; }
+.inp input.scanned, .inp textarea.scanned { background: color-mix(in srgb, var(--violet) 9%, transparent); }
+.fld:has(.scanned) label::after { content: ' (from card)'; color: var(--violet); font-weight: 600; }
+#ocrRe { margin-top: 8px; }
