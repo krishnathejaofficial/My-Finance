@@ -63,6 +63,16 @@ website is a static site hosted on Vercel.
   with one tap); and a **time tracker** (running timer or manual hours) that turns unbilled hours into
   invoice lines
 - **Expense receipts**: attach a photo of the bill to any entry in My money
+- **Business cards** (admin only, More > Business cards): take a photo of a card and the name, company,
+  designation, phones, email, website and address are read from it on the phone (free, no account). The
+  place where you met is saved from the phone's GPS with a Google Maps link you can copy, open or share.
+  Cards save automatically while you type (and are kept on the phone if you are offline). Search, tags,
+  favourites, colourful card designs, call / WhatsApp / email / directions, and save to phone contacts (.vcf)
+- **My business card**: your digital card with photo, a QR code that saves your contact (or opens your
+  portfolio), contact info with copy buttons, and sharing as an image or a contact file
+- **Saved places**: save the current location in one tap or with details (name, category, notes, photo,
+  linked business card), adjust the pin on the map, see every place on one map sorted by distance, and get
+  Google Maps directions
 - **Late fee** (off by default, More > Late fee): a % a month or a fixed amount per late installment,
   with grace days and an optional cap. It only counts days after you turn it on. It can be switched off
   for one loan, and a Waiver payment forgives it
@@ -103,7 +113,9 @@ You only need a blank Google Sheet. `setup` creates these tabs with headers and 
 | Projects | Projects with milestones (admin only) |
 | Time Log | Hours worked per project (admin only) |
 | Recurring | Recurring invoice templates (admin only) |
-| Files | Signatures and receipt photos, stored as text (admin only, data columns hidden) |
+| Business Cards | Business cards of people you meet (admin only) |
+| Places | Saved locations (admin only) |
+| Files | Signatures, receipt and card photos, stored as text (admin only, data columns hidden) |
 | Private | Personal settings: money setup, invoice profile, logo (admin only) |
 | Bin | Deleted items kept for 30 days (data columns are hidden) |
 | Activity Log | Every change with time and user |
@@ -128,6 +140,9 @@ not by typing into the sheet.
 
 After you change `Code.gs` later, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**.
 That keeps the same URL. Then run **setup** once more so new sheets and columns are added (your data stays).
+
+Version 1.4 adds the Business Cards and Places sheets. Like 1.3, they are created automatically after
+you deploy the new version, and no new permissions are needed.
 
 Version 1.3 adds new sheets and columns (Quotes, Clients, Projects, Time Log, Recurring, Files, the
 Customers late fee columns). They are created automatically on the first request after you deploy
@@ -175,4 +190,5 @@ Google Sheets and Apps Script (database, API, email, triggers), Lucide icons, Ch
 jsPDF and AutoTable, qrcode-generator, Google Fonts, WhatsApp click-to-chat (`wa.me`),
 UPI deep links (`upi://pay`), Google Calendar event links, the Web Share API, Google's public
 India holiday and Hindu festival calendars, jsQR (scanner fallback), the browser's BarcodeDetector,
-and the Frankfurter currency API.
+the Frankfurter currency API, OpenStreetMap with Leaflet (maps) and Nominatim (addresses), and Tesseract.js
+(reading text from card photos on the phone).

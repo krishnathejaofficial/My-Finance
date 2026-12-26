@@ -1,7 +1,7 @@
 /* =====================================================================
  * FinTrack - Interest & Finance Collection Manager
  * Backend : Google Apps Script (bound to a Google Sheet)
- * Version : 1.3.0
+ * Version : 1.4.0
  *
  * HOW TO INSTALL (short version - full steps in README.md)
  *  1. Create a blank Google Sheet (any name).
@@ -17,8 +17,8 @@
  * ===================================================================== */
 
 const APP_NAME = 'FinTrack';
-const APP_VERSION = '1.3.0';
-const SETUP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
+const SETUP_VERSION = '1.4.0';
 const DEFAULT_PASSWORD = 'admin@123';
 const SESSION_HOURS = 12;
 const REMEMBER_DAYS = 30;
@@ -31,7 +31,8 @@ const SH = {
   C: 'Customers', P: 'Payments', K: 'Capital', R: 'Reminders',
   S: 'Settings', D: 'Dashboard', L: 'Activity Log', B: 'Bin',
   N: 'Notes', E: 'Events', M: 'My Money', I: 'Invoices', X: 'Private',
-  Q: 'Quotes', CL: 'Clients', PJ: 'Projects', T: 'Time Log', RC: 'Recurring', F: 'Files'
+  Q: 'Quotes', CL: 'Clients', PJ: 'Projects', T: 'Time Log', RC: 'Recurring', F: 'Files',
+  BC: 'Business Cards', PL: 'Places'
 };
 const LANGS = ['English', 'Telugu', 'Hindi', 'Tamil'];
 const LANG_SUFFIX = { English: '', Telugu: '_TE', Hindi: '_HI', Tamil: '_TA' };
@@ -47,7 +48,8 @@ const TAB_COLORS = {
   Dashboard: '#0F5C4D', Customers: '#1967D2', Payments: '#137333', Capital: '#7B1FA2',
   Reminders: '#E37400', Settings: '#5F6368', 'Activity Log': '#9AA0A6', Bin: '#B3261E',
   Notes: '#F9AB00', Events: '#C2185B', 'My Money': '#00897B', Invoices: '#3949AB', Private: '#455A64',
-  Quotes: '#5E35B1', Clients: '#0277BD', Projects: '#EF6C00', 'Time Log': '#6D4C41', Recurring: '#00838F', Files: '#78909C'
+  Quotes: '#5E35B1', Clients: '#0277BD', Projects: '#EF6C00', 'Time Log': '#6D4C41', Recurring: '#00838F', Files: '#78909C',
+  'Business Cards': '#AD1457', Places: '#2E7D32'
 };
 
 const MONEY_FMT = '[>=10000000]"₹"##\\,##\\,##\\,##0;[>=100000]"₹"##\\,##\\,##0;"₹"##,##0';
@@ -312,6 +314,46 @@ const SCHEMA = {
     ['data1', 'Data 1', 'text', 60], ['data2', 'Data 2', 'text', 60], ['data3', 'Data 3', 'text', 60],
     ['data4', 'Data 4', 'text', 60], ['data5', 'Data 5', 'text', 60], ['data6', 'Data 6', 'text', 60]
   ],
+  'Business Cards': [
+    ['id', 'Card ID', 'text', 90],
+    ['name', 'Name', 'text', 170],
+    ['company', 'Company / Organisation', 'text', 190],
+    ['designation', 'Designation', 'text', 150],
+    ['phone', 'Phone', 'text', 120],
+    ['phone2', 'Other Phone', 'text', 120],
+    ['email', 'Email', 'text', 190],
+    ['website', 'Website', 'text', 170],
+    ['address', 'Office Address', 'text', 240],
+    ['location', 'Location (lat,lng)', 'text', 150],
+    ['locAddress', 'Location Address', 'text', 240],
+    ['mapUrl', 'Google Maps Link', 'text', 220],
+    ['metAt', 'Met On', 'date', 105],
+    ['event', 'Where Met', 'text', 160],
+    ['tags', 'Tags', 'text', 140],
+    ['notes', 'Notes', 'text', 240],
+    ['color', 'Card Colour', 'text', 85],
+    ['favorite', 'Favourite', 'bool', 80],
+    ['photoId', 'Front Photo', 'text', 90],
+    ['photoBackId', 'Back Photo', 'text', 90],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
+  Places: [
+    ['id', 'Place ID', 'text', 90],
+    ['name', 'Name', 'text', 190],
+    ['category', 'Category', 'text', 110],
+    ['location', 'Location (lat,lng)', 'text', 160],
+    ['accuracy', 'Accuracy (m)', 'int', 90],
+    ['address', 'Address', 'text', 280],
+    ['mapUrl', 'Google Maps Link', 'text', 230],
+    ['notes', 'Notes', 'text', 240],
+    ['visitedAt', 'Visited On', 'date', 105],
+    ['cardId', 'Business Card', 'text', 95],
+    ['favorite', 'Favourite', 'bool', 80],
+    ['photoId', 'Photo', 'text', 90],
+    ['createdAt', 'Created At', 'datetime', 145],
+    ['updatedAt', 'Updated At', 'datetime', 145]
+  ],
   Private: [
     ['id', 'Key', 'text', 160],
     ['value', 'Value (JSON)', 'text', 600]
@@ -565,12 +607,12 @@ function setupSheets_() {
   try { ss.setSpreadsheetTimeZone(tz_()); } catch (e) {}
   try { ss.setSpreadsheetLocale('en_IN'); } catch (e) {}
 
-  [SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.Q, SH.CL, SH.PJ, SH.T, SH.RC, SH.F, SH.X, SH.B, SH.L].forEach(function (n) { formatTable_(ss, n); });
+  [SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.Q, SH.CL, SH.PJ, SH.T, SH.RC, SH.BC, SH.PL, SH.F, SH.X, SH.B, SH.L].forEach(function (n) { formatTable_(ss, n); });
   setupSettings_(ss);
   setupDashboard_(ss);
 
   try {
-    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.Q, SH.CL, SH.PJ, SH.T, SH.RC, SH.S, SH.F, SH.X, SH.B, SH.L].forEach(function (n, i) {
+    [SH.D, SH.C, SH.P, SH.K, SH.R, SH.N, SH.E, SH.M, SH.I, SH.Q, SH.CL, SH.PJ, SH.T, SH.RC, SH.BC, SH.PL, SH.S, SH.F, SH.X, SH.B, SH.L].forEach(function (n, i) {
       const s = ss.getSheetByName(n);
       if (s) { ss.setActiveSheet(s); ss.moveActiveSheet(i + 1); }
     });
@@ -660,7 +702,11 @@ function formatTable_(ss, name) {
     rules.push(cf_(tp, 'Quote', COLORS.blue, COLORS.blueText));
     rules.push(cf_(tp, 'Project', COLORS.amber, COLORS.amberText));
     rules.push(cf_(tp, 'Client', COLORS.green, COLORS.greenText));
+    rules.push(cf_(tp, 'Card', COLORS.blue, COLORS.blueText));
+    rules.push(cf_(tp, 'Place', COLORS.green, COLORS.greenText));
   }
+  if (name === SH.BC) sh.getRange(2, colIdx_(SH.BC, 'name'), rows - 1, 1).setFontWeight('bold');
+  if (name === SH.PL) sh.getRange(2, colIdx_(SH.PL, 'name'), rows - 1, 1).setFontWeight('bold');
   if (name === SH.M) {
     const tp = sh.getRange(2, colIdx_(SH.M, 'type'), rows - 1, 1);
     rules.push(cf_(tp, 'Income', COLORS.green, COLORS.greenText));
@@ -1947,7 +1993,7 @@ const EVENT_REPEAT = ['None', 'Daily', 'Weekly', 'Monthly', 'Yearly'];
 const MONEY_TYPES = ['Income', 'Expense', 'Transfer'];
 const INVOICE_STATUS = ['Draft', 'Unpaid', 'Partly paid', 'Paid', 'Cancelled'];
 const TAX_MODES = ['None', 'CGST+SGST', 'IGST'];
-const PRIVATE_KEYS = { PF_CONFIG: 20000, INV_PROFILE: 8000, INV_LOGO: 48000 };
+const PRIVATE_KEYS = { PF_CONFIG: 20000, INV_PROFILE: 8000, INV_LOGO: 48000, MY_CARD: 8000, MY_PHOTO: 60000 };
 
 const KINDS = {
   note:    { sheet: SH.N, prefix: 'N', start: 1000, label: 'Note', clean: cleanNote_ },
@@ -1958,8 +2004,11 @@ const KINDS = {
   client:  { sheet: SH.CL, prefix: 'CL', start: 1000, label: 'Client', clean: cleanClient_ },
   project: { sheet: SH.PJ, prefix: 'PJ', start: 1000, label: 'Project', clean: cleanProject_ },
   time:    { sheet: SH.T, prefix: 'TL', start: 100000, label: 'Time', clean: cleanTime_ },
-  recurring: { sheet: SH.RC, prefix: 'RC', start: 1000, label: 'Recurring', clean: cleanRecurring_ }
+  recurring: { sheet: SH.RC, prefix: 'RC', start: 1000, label: 'Recurring', clean: cleanRecurring_ },
+  card:    { sheet: SH.BC, prefix: 'BC', start: 1000, label: 'Card', clean: cleanCard_ },
+  place:   { sheet: SH.PL, prefix: 'PL', start: 1000, label: 'Place', clean: cleanPlace_ }
 };
+const PLACE_CATS = ['Home', 'Office', 'Client', 'Shop', 'Bank', 'Hospital', 'Food', 'Hotel', 'Temple', 'Travel', 'Other'];
 const QUOTE_STATUS = ['Draft', 'Sent', 'Accepted', 'Declined', 'Converted'];
 const PROJECT_STATUS = ['Planned', 'Active', 'On hold', 'Completed', 'Cancelled'];
 const RECUR_FREQ = ['Weekly', 'Monthly', 'Quarterly', 'Yearly'];
@@ -1991,6 +2040,10 @@ function packPriv_() {
     projects: readTable_(SH.PJ).map(strip_),
     timelog: readTable_(SH.T).map(strip_),
     recurring: readTable_(SH.RC).map(strip_),
+    cards: readTable_(SH.BC).map(strip_),
+    places: readTable_(SH.PL).map(strip_),
+    myCard: parseJson_(p.MY_CARD, null),
+    myPhoto: p.MY_PHOTO || '',
     pfConfig: parseJson_(p.PF_CONFIG, null),
     invProfile: Object.assign({}, DEFAULT_INV_PROFILE, parseJson_(p.INV_PROFILE, {})),
     invLogo: p.INV_LOGO || '',
@@ -2003,7 +2056,7 @@ function savePrivate_(req, ctx) {
   if (!PRIVATE_KEYS[key]) throw err_('Unknown setting.');
   const val = typeof req.value === 'string' ? req.value : JSON.stringify(req.value || {});
   if (val.length > PRIVATE_KEYS[key]) throw err_('This is too large to save. ' + (key === 'INV_LOGO' ? 'Use a smaller logo image.' : ''));
-  if (key === 'INV_LOGO' && val && !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(val)) throw err_('Logo must be a PNG or JPG image.');
+  if ((key === 'INV_LOGO' || key === 'MY_PHOTO') && val && !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(val)) throw err_('Image must be a PNG or JPG.');
   const sh = sheet_(SH.X), row = findRow_(sh, key);
   if (row) sh.getRange(row, 2).setValue(val);
   else appendObj_(SH.X, { id: key, value: val });
@@ -2197,7 +2250,7 @@ function emailInvoice_(inv) {
  * never sent to staff and only fetched one at a time.
  * ===================================================================== */
 const FILE_CHUNK = 45000;
-const FILE_KINDS = { sign: 30000, receipt: 6 * FILE_CHUNK };
+const FILE_KINDS = { sign: 30000, receipt: 6 * FILE_CHUNK, card: 6 * FILE_CHUNK, place: 6 * FILE_CHUNK };
 
 function saveFile_(req, ctx) {
   const kind = String(req.kind || '');
@@ -2263,10 +2316,46 @@ function deleteItem_(req, ctx) {
   if (req.kind === 'project') { name = rec.name; summary = (rec.clientName || '') + ' | ' + rec.status; }
   if (req.kind === 'time') { name = Math.round(rec.minutes / 6) / 10 + ' h ' + (rec.description || ''); summary = rec.date + ' | ' + rec.projectId; }
   if (req.kind === 'recurring') { name = rec.title; summary = rec.clientName + ' | every ' + rec.frequency; }
+  if (req.kind === 'card') { name = rec.name || rec.company; summary = [rec.company, rec.phone, rec.email].filter(String).join(' | '); }
+  if (req.kind === 'place') { name = rec.name; summary = rec.category + ' | ' + (rec.address || rec.location); }
   toBin_(k.label, rec.id, name, summary, { kind: req.kind, rec: rec }, ctx);
   deleteById_(k.sheet, rec.id);
   log_(ctx.role, k.label + ' moved to Bin', rec.id + ' ' + name);
   return { id: rec.id };
+}
+
+/* Business cards collected from people you meet, and saved places. */
+function latLng_(v) {
+  const m = String(v || '').replace(/\s+/g, '').match(/^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/);
+  if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180) return '';
+  return (+m[1]).toFixed(6) + ',' + (+m[2]).toFixed(6);
+}
+function webUrl_(v, max) { const s = clean_(v, max || 300); return /^https:\/\//i.test(s) ? s : ''; }
+
+function cleanCard_(c) {
+  const name = clean_(c.name, 150), company = clean_(c.company, 150);
+  if (!name && !company) throw err_('Enter the name or the company.');
+  const email = clean_(c.email, 150);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err_('Email looks invalid.');
+  return {
+    name: name, company: company, designation: clean_(c.designation, 120), phone: cleanPhone_(c.phone), phone2: cleanPhone_(c.phone2),
+    email: email, website: clean_(c.website, 200), address: clean_(c.address, 500), location: latLng_(c.location),
+    locAddress: clean_(c.locAddress, 500), mapUrl: webUrl_(c.mapUrl), metAt: optDate_(c.metAt, 'Met on'), event: clean_(c.event, 150),
+    tags: clean_(c.tags, 200), notes: clean_(c.notes, 3000), color: clean_(c.color, 20), favorite: !!c.favorite,
+    photoId: clean_(c.photoId, 20), photoBackId: clean_(c.photoBackId, 20)
+  };
+}
+
+function cleanPlace_(p) {
+  const name = clean_(p.name, 150);
+  if (!name) throw err_('Give the place a name.');
+  const location = latLng_(p.location), mapUrl = webUrl_(p.mapUrl), address = clean_(p.address, 500);
+  if (!location && !mapUrl && !address) throw err_('Add the location: use your current location, a Maps link or an address.');
+  return {
+    name: name, category: pick_(p.category, PLACE_CATS, 'Other'), location: location, accuracy: Math.max(0, Math.round(num_(p.accuracy))),
+    address: address, mapUrl: mapUrl, notes: clean_(p.notes, 3000), visitedAt: optDate_(p.visitedAt, 'Visited on'),
+    cardId: clean_(p.cardId, 20), favorite: !!p.favorite, photoId: clean_(p.photoId, 20)
+  };
 }
 
 function optDate_(v, label) { return v ? validDate_(v, label) : ''; }

@@ -10,7 +10,7 @@
     shareSheet, schedule, upiUrl } = FT;
 
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
-  const EMPTY_PRIV = { notes: [], events: [], money: [], invoices: [], quotes: [], clients: [], projects: [], timelog: [], recurring: [], pfConfig: null, invProfile: {}, invLogo: '' };
+  const EMPTY_PRIV = { notes: [], events: [], money: [], invoices: [], quotes: [], clients: [], projects: [], timelog: [], recurring: [], cards: [], places: [], myCard: null, myPhoto: '', pfConfig: null, invProfile: {}, invLogo: '' };
   const P = () => (S.priv ? Object.assign({}, EMPTY_PRIV, S.priv) : EMPTY_PRIV);
   const here = h => location.hash === h || location.hash.indexOf(h + '/') === 0;
   const uid = () => Math.random().toString(36).slice(2, 10);

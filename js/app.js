@@ -1776,6 +1776,9 @@
         ${menuItem('piggy-bank', 'green', 'My money', 'Personal income and expenses', 'data-act="nav" data-to="#/money"')}
         ${menuItem('briefcase-business', 'violet', 'Freelance', 'Clients, quotes, projects, time, recurring', 'data-act="nav" data-to="#/work"')}
         ${menuItem('receipt-text', 'indigo', 'Invoices', 'Freelance invoices as PDF', 'data-act="nav" data-to="#/invoices"')}
+        ${menuItem('contact-round', 'blue', 'Business cards', 'Cards of people you meet, with location', 'data-act="nav" data-to="#/cards"')}
+        ${menuItem('id-card', 'violet', 'My business card', 'Share your card, QR and contact', 'data-act="nav" data-to="#/mycard"')}
+        ${menuItem('map-pinned', 'green', 'Saved places', 'Save a location and find it on the map', 'data-act="nav" data-to="#/places"')}
       </div>` : ''}
       ${isAdmin() ? `<div class="sec-title">Admin settings</div><div class="menu">
         ${menuItem('building-2', 'teal', 'Brand & business profile', 'Brand name on messages, QR, PDFs; contact', 'data-act="nav" data-to="#/settings/business"')}
@@ -1864,7 +1867,7 @@
     try {
       const items = await api('getBin', {}, { silent: true });
       if (location.hash !== '#/bin') return;
-      const icon = { Customer: ['user-x', 'c-red'], Payment: ['receipt', 'c-amber'], Capital: ['landmark', 'c-blue'], Note: ['notebook-pen', 'c-amber'], Event: ['calendar-days', 'c-violet'], Money: ['piggy-bank', 'c-green'], Invoice: ['receipt-text', 'c-indigo'], Quote: ['file-text', 'c-violet'], Client: ['user-round', 'c-blue'], Project: ['kanban', 'c-amber'], Time: ['timer', 'c-teal'], Recurring: ['repeat', 'c-green'] };
+      const icon = { Customer: ['user-x', 'c-red'], Payment: ['receipt', 'c-amber'], Capital: ['landmark', 'c-blue'], Note: ['notebook-pen', 'c-amber'], Event: ['calendar-days', 'c-violet'], Money: ['piggy-bank', 'c-green'], Invoice: ['receipt-text', 'c-indigo'], Card: ['contact-round', 'c-blue'], Place: ['map-pinned', 'c-green'], Quote: ['file-text', 'c-violet'], Client: ['user-round', 'c-blue'], Project: ['kanban', 'c-amber'], Time: ['timer', 'c-teal'], Recurring: ['repeat', 'c-green'] };
       view(`<div class="alert info">${ic('info')}<div>Restore anything deleted by mistake within 30 days. After that it is removed permanently.</div></div>
         ${items.length ? items.map(b => `<div class="rem-item"><div class="rem-top"><div class="pi-ic ${(icon[b.type] || icon.Payment)[1]}">${ic((icon[b.type] || icon.Payment)[0])}</div>
           <div class="li-main"><b>${esc(b.name)}</b><small style="white-space:normal">${esc(b.type)} ${esc(b.refId)}  |  ${esc(b.summary)}</small>
