@@ -208,14 +208,24 @@
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8.8); doc.setTextColor(71, 85, 105);
     doc.text('Customer ID: ' + c.id + '     Phone: ' + c.phone + (c.email ? '     Email: ' + safe(c.email) : ''), 19, y + 14);
     if (c.address) doc.text('Address: ' + safe(c.address).slice(0, 100), 19, y + 19);
-    doc.text('Loan: ' + c.loanType + '  |  ' + c.frequency + ' x ' + c.installments + ' @ ' + rs(c.installmentAmount) +
+    doc.text(c.interestOnly
+      ? 'Loan: Interest only  |  ' + rs(c.installmentAmount) + ' interest a month' + (c.interestMode === 'PERCENT' ? ' (' + c.rate + '%)' : '') +
+        '  |  Loan date ' + fd(c.startDate) + '  |  Principal due ' + (c.months > 0 ? fd(c.finalDueDate) : 'when settled')
+      : 'Loan: ' + c.loanType + '  |  ' + c.frequency + ' x ' + c.installments + ' @ ' + rs(c.installmentAmount) +
       '  |  Loan date ' + fd(c.startDate) + '  |  Final due ' + fd(c.finalDueDate), 19, y + 25);
     const col = STATUS_COLOR[c.status] || PRIMARY;
     doc.setFillColor(...col); doc.roundedRect(W - 50, y + 4, 32, 7, 2, 2, 'F');
     doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
     doc.text(c.status.toUpperCase(), W - 34, y + 8.8, { align: 'center' });
     y += 36;
-    y = kpis(doc, y, W, [
+    y = kpis(doc, y, W, c.interestOnly ? [
+      { label: 'Principal given', value: rs(c.principal) },
+      { label: 'Principal left', value: rs(c.principalLeft), color: c.principalLeft > 0 ? [220, 38, 38] : [21, 128, 61] },
+      { label: 'Interest received', value: rs(c.interestPaid), color: [21, 128, 61] },
+      { label: 'Interest pending', value: rs(c.interestPending), color: c.interestPending > 0 ? [194, 104, 10] : undefined },
+      { label: 'To settle today', value: rs(c.balance), color: c.balance > 0 ? [220, 38, 38] : [21, 128, 61] },
+      { label: c.overdueAmount > 0 ? 'Overdue' : 'Next due', value: c.overdueAmount > 0 ? rs(c.overdueAmount) : fd(c.nextDueDate), color: c.overdueAmount > 0 ? [220, 38, 38] : undefined }
+    ] : [
       { label: 'Principal', value: rs(c.principal) },
       { label: 'Interest', value: rs(c.interest), color: [194, 104, 10] },
       { label: 'Total payable', value: rs(c.totalPayable) },
@@ -224,16 +234,16 @@
       { label: c.overdueAmount > 0 ? 'Overdue' : 'Next due', value: c.overdueAmount > 0 ? rs(c.overdueAmount) : fd(c.nextDueDate), color: c.overdueAmount > 0 ? [220, 38, 38] : undefined }
     ], 3);
     y = heading(doc, y + 2, 'Payment history (' + pays.length + ')');
-    const rows = pays.map((p, i) => [i + 1, fd(p.date), p.day, p.time, p.mode, safe(p.reference), rs(p.amount), rs(p.balanceAfter)]);
-    y = table(doc, y + 2, ['#', 'Date', 'Day', 'Time', 'Mode', 'Reference', 'Amount', 'Balance'],
+    const rows = pays.map((p, i) => [i + 1, fd(p.date), p.day, p.time, p.mode, c.interestOnly && p._int != null ? (p._prin > 0 ? (p._int > 0 ? 'Int ' + rs(p._int) + ' + Prin ' + rs(p._prin) : 'Principal') : 'Interest') : safe(p.reference), rs(p.amount), rs(p.balanceAfter)]);
+    y = table(doc, y + 2, ['#', 'Date', 'Day', 'Time', 'Mode', c.interestOnly ? 'For' : 'Reference', 'Amount', 'Balance'],
       rows.length ? rows : [['', 'No payments yet', '', '', '', '', '', '']], {
         columnStyles: { 6: Object.assign({ textColor: [21, 128, 61], fontStyle: 'bold' }, money), 7: money },
         foot: rows.length ? [['', '', '', '', '', 'TOTAL PAID', rs(c.totalPaid), rs(c.balance)]] : undefined,
         footStyles: { fillColor: DARK, textColor: 255, fontStyle: 'bold', halign: 'right' }
       });
     if (sched && sched.length && sched.length <= 400) {
-      y = heading(doc, y, 'Installment schedule');
-      table(doc, y + 2, ['#', 'Due Date', 'Day', 'Amount', 'Status'], sched.map((r, i) => [i + 1, fd(r.date), r.day, rs(r.amount), r.status]), {
+      y = heading(doc, y, c.interestOnly ? 'Monthly interest and principal' : 'Installment schedule');
+      table(doc, y + 2, ['#', 'Due Date', 'Day', 'Amount', 'Status'], sched.map((r, i) => [r.kind === 'Principal' ? 'Principal' : i + 1, r.date ? fd(r.date) : 'When settled', r.date ? r.day : '', rs(r.amount), r.status]), {
         columnStyles: { 3: money },
         didParseCell: function (d) {
           if (d.section === 'body' && d.column.index === 4) {

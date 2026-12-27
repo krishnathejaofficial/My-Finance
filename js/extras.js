@@ -425,7 +425,14 @@
       party('BORROWER', [c.name, 'Phone: ' + c.phone + (c.altPhone ? ', ' + c.altPhone : ''), c.address ? 'Address: ' + c.address : '', c.idProof ? 'ID proof: ' + c.idProof : ''].filter(Boolean));
       if (c.guarantor) party('GUARANTOR', [c.guarantor]);
       const rows = scheduleRows(c), per = { Daily: 'day', Weekly: 'week', Monthly: 'month', 'One-time': 'once' }[c.frequency];
-      doc.autoTable({ startY: y + 1, theme: 'grid', head: [['Loan terms', '']], body: [
+      const ioDay = c.interestOnly && c.firstDueDate ? +c.firstDueDate.slice(8, 10) : 0;
+      doc.autoTable({ startY: y + 1, theme: 'grid', head: [['Loan terms', '']], body: c.interestOnly ? [
+        ['Amount given', rs(c.principal)],
+        ['Interest', rs(c.installmentAmount) + ' every month' + (c.interestMode === 'PERCENT' ? '  (' + c.rate + '% a month on the principal still owed)' : '  (fixed)')],
+        ['Interest due', 'On day ' + ioDay + ' of every month, from ' + fd(c.firstDueDate)],
+        ['Principal', c.months > 0 ? 'Repaid in full on ' + fd(c.finalDueDate) + ' (after ' + c.months + ' months)' : 'Repaid in full when the borrower settles; interest is due every month until then'],
+        ['Late fee', lateClause(c)]
+      ].map(r => r.map(safe)) : [
         ['Amount given', rs(c.principal)],
         ['Interest', rs(c.interest) + (c.interestMode === 'PERCENT' ? '  (' + c.rate + '% a month for ' + c.months + ' month(s))' : '')],
         ['Total to repay', rs(c.totalPayable)],
@@ -435,7 +442,8 @@
       y = doc.lastAutoTable.finalY + 7;
       doc.setTextColor(...C); doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text('TERMS', 14, y); y += 5;
       doc.setTextColor(30, 41, 59); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-      safe(terms.replace(/\{late_fee_clause\}/g, lateClause(c))).split('\n').forEach(par => {
+      const ioTerms = c.interestOnly ? terms.replace('2. The borrower will repay the total amount in the installments and on the dates shown in the schedule.', '2. The borrower will pay the interest every month on the due day and repay the full principal ' + (c.months > 0 ? 'on ' + fd(c.finalDueDate) : 'when settling the loan') + '. Interest continues every month until the principal is repaid.') : terms;
+      safe(ioTerms.replace(/\{late_fee_clause\}/g, lateClause(c))).split('\n').forEach(par => {
         doc.splitTextToSize(par, W - 28).forEach(l => { if (y > H - 20) { doc.addPage(); y = 18; } doc.text(l, 14, y); y += 4.4; });
         y += 1;
       });
@@ -456,7 +464,7 @@
       // Installment schedule on its own page
       doc.addPage();
       doc.setTextColor(15, 23, 42); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(safe('Repayment schedule - ' + c.name + ' (' + c.id + ')'), 14, 18);
-      doc.autoTable({ startY: 23, head: [['#', 'Due date', 'Day', 'Amount', 'Total by then']], body: rows.map((r, i) => [i + 1, fd(r.date), r.day, rs(r.amount), rs(r.cum)]),
+      doc.autoTable({ startY: 23, head: [['#', 'Due date', 'Day', 'Amount', c.interestOnly ? 'For' : 'Total by then']], body: rows.map((r, i) => c.interestOnly ? [r.kind === 'Principal' ? '-' : i + 1, r.date ? fd(r.date) : 'When settled', r.date ? r.day : '', rs(r.amount), r.kind] : [i + 1, fd(r.date), r.day, rs(r.amount), rs(r.cum)]),
         headStyles: { fillColor: C }, styles: { fontSize: 8.5, cellPadding: 1.8 }, columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right' } }, margin: { left: 14, right: 14 } });
       const pages = doc.getNumberOfPages();
       for (let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(148, 163, 184); doc.text(safe(brand + '  |  Loan agreement ' + c.id + '  |  Page ' + i + ' of ' + pages), W / 2, H - 6, { align: 'center' }); }

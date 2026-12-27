@@ -132,6 +132,7 @@
 
   /* ---------------- loan maths (mirrors backend) ---------------- */
   function schedule(c) {
+    if (c.interestOnly) return c._io ? c._io._dues.concat(c._io._proj).map(x => x.date) : [];
     const n = c.frequency === 'One-time' ? 1 : Math.max(1, Math.min(2000, Math.round(+c.installments || 1)));
     const first = c.firstDueDate || c.startDate;
     if (!first) return [];
@@ -148,6 +149,7 @@
   }
 
   function scheduleRows(c) {
+    if (c.interestOnly) return ioRows(c);
     const sch = schedule(c), n = sch.length, t = today();
     const inst = c.installmentAmount > 0 ? c.installmentAmount : c.totalPayable / n;
     return sch.map((d, i) => {
@@ -165,6 +167,7 @@
 
   function dueNow(c) {
     if (!c || c.balance <= 0) return 0;
+    if (c.interestOnly) return r2(+c.dueAmount || 0);
     const sch = schedule(c), n = sch.length, t = today();
     const inst = c.installmentAmount > 0 ? c.installmentAmount : c.totalPayable / n;
     const target = c.nextDueDate && c.nextDueDate > t ? c.nextDueDate : t;
@@ -189,26 +192,120 @@
     const inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
     const expBy = k => (k >= n ? total : Math.min(total, k * inst));
     let cum = 0; const pts = paysAsc.map(p => ({ d: dayNum(p.date), cum: (cum = r2(cum + (+p.amount || 0))) }));
+    return feeCore(sch.map((d, k) => ({ d: dayNum(d), need: expBy(k + 1), amt: expBy(k + 1) - expBy(k) })), pts, t, cfg);
+  }
+  function feeCore(dues, pts, t, cfg) {
     const cumAt = day => { let v = 0; for (let i = 0; i < pts.length && pts[i].d <= day; i++) v = pts[i].cum; return v; };
     const tDay = dayNum(t), fromDay = dayNum(cfg.from);
     let fee = 0;
-    for (let k = 1; k <= n; k++) {
-      const start = Math.max(dayNum(sch[k - 1]) + cfg.grace + 1, fromDay);
-      if (start > tDay) continue;
-      const need = expBy(k), amt = need - expBy(k - 1);
-      if (amt <= 0) continue;
-      if (cfg.fixed) { const hit = pts.find(x => x.cum + 0.005 >= need); if (!hit || hit.d >= start) fee += cfg.value; continue; }
+    dues.forEach(x => {
+      const start = Math.max(x.d + cfg.grace + 1, fromDay);
+      if (start > tDay || x.amt <= 0) return;
+      const need = x.need, amt = x.amt;
+      if (cfg.fixed) { const hit = pts.find(p => p.cum + 0.005 >= need); if (!hit || hit.d >= start) fee += cfg.value; return; }
       let day = start;
-      const marks = pts.filter(x => x.d > start && x.d <= tDay).map(x => x.d); marks.push(tDay + 1);
+      const marks = pts.filter(p => p.d > start && p.d <= tDay).map(p => p.d); marks.push(tDay + 1);
       marks.forEach(m => { if (m <= day) return; fee += Math.max(0, Math.min(amt, need - cumAt(day))) * cfg.value / 100 / 30 * (m - day); day = m; });
-    }
+    });
     if (cfg.cap > 0) fee = Math.min(fee, cfg.cap);
     return Math.round(fee);
+  }
+
+  /* ---------------- interest-only loans (same formula as ioCalc_ in Code.gs) ----------------
+   * Interest falls due every month while principal is owed (fixed amount, or rate % of the principal
+   * owed at the start of that month); principal is due at the end of the term, or when the customer
+   * settles. Payments marked Interest / Principal go there; unmarked ones clear unpaid interest first. */
+  function ioCalc(c, pays, t, cfg) {
+    const P = r2(c.principal), fixed = c.interestMode === 'FLAT', rate = +c.rate || 0, mi = r2(c.monthlyInterest);
+    const first = c.firstDueDate || c.startDate, term = Math.max(0, Math.round(+c.months || 0));
+    const dueDate = n => addMonths(first, n);
+    const amtFor = pr => (pr <= 0.004 ? 0 : fixed ? mi : Math.round(pr * rate / 100));
+    let prin = P, charged = 0, intPaid = 0, paid = 0, last = '', k = 0, periodStart = c.startDate || first, startPrin = P, frozen = false;
+    const dues = [], intPts = [], after = [], split = [];
+    const freeze = () => { if (!frozen) { startPrin = prin; frozen = true; } };
+    const charge = upTo => {
+      while (k < 2400) {
+        const d = dueDate(k);
+        if (d > upTo || prin <= 0.004) return;
+        freeze();
+        const a = amtFor(startPrin);
+        charged = r2(charged + a); dues.push({ date: d, amount: a, cum: charged, prin: startPrin });
+        periodStart = d; frozen = false; k++;
+      }
+    };
+    pays.forEach(p => {
+      charge(p.date);
+      if (p.date > periodStart) freeze();
+      const amt = r2(+p.amount || 0);
+      let toPrin = 0;
+      if (p.towards !== 'Interest') {
+        const pend = p.towards === 'Principal' ? 0 : Math.max(0, r2(charged - intPaid));
+        toPrin = Math.max(0, Math.min(r2(amt - Math.min(amt, pend)), prin));
+      }
+      prin = r2(prin - toPrin); intPaid = r2(intPaid + amt - toPrin);
+      paid = r2(paid + amt); if (p.date > last) last = p.date;
+      intPts.push({ d: dayNum(p.date), date: p.date, cum: intPaid });
+      after.push(Math.max(0, r2(prin + charged - intPaid)));
+      split.push({ int: r2(amt - toPrin), prin: toPrin });
+    });
+    charge(t);
+    cfg = cfg || lateCfg();
+    const fee = cfg.on && cfg.value && !c.lateFeeOff && cfg.from ? feeCore(dues.map(x => ({ d: dayNum(x.date), need: x.cum, amt: x.amount })), intPts, t, cfg) : 0;
+    const intOwed = Math.max(0, r2(charged + fee - intPaid)), balance = r2(prin + intOwed);
+    const termEnd = term > 0 ? dueDate(term - 1) : '';
+    let pastCharged = 0; dues.forEach(x => { if (x.date < t) pastCharged = x.cum; });
+    let overdue = balance > 0 ? Math.max(0, r2(pastCharged + fee - intPaid)) + (termEnd && termEnd < t ? prin : 0) : 0;
+    if (overdue < 1) overdue = 0;
+    const paidInst = dues.filter(x => x.cum <= intPaid + 0.005).length;
+    // Upcoming months (not yet due): enough to show the next ones and reach the term end.
+    const proj = []; let cum = charged;
+    if (prin > 0.004) for (let n = k, g = 0; g < 600; n++, g++) {
+      const d = dueDate(n), a = amtFor(prin); cum = r2(cum + a);
+      proj.push({ date: d, amount: a, cum, prin });
+      if (cum > intPaid + 0.005 && proj.length >= 3 && (!termEnd || d >= termEnd)) break;
+    }
+    const unpaid = dues.find(x => x.cum > intPaid + 0.005);
+    let next = unpaid ? unpaid.date : ((proj.find(x => x.cum > intPaid + 0.005) || {}).date || '');
+    if (termEnd && prin > 0.004 && (!next || next > termEnd)) next = termEnd;
+    if (balance <= 0) next = '';
+    let dueAmt = 0;
+    if (balance > 0) {
+      const target = next && next > t ? next : t;
+      let need = 0; dues.concat(proj).forEach(x => { if (x.date <= target) need = x.cum; });
+      dueAmt = r2(Math.max(0, r2(need + fee - intPaid)) + (termEnd && termEnd <= target ? prin : 0));
+    }
+    dues.forEach(x => { const hit = intPts.find(p => p.cum + 0.005 >= x.cum); x.paidOn = hit ? hit.date : ''; });
+    const status = balance <= 0 ? 'Completed' : overdue > 0 ? 'Overdue' : next && next === t ? 'Due Today' : 'Active';
+    return {
+      totalPaid: paid, balance, paidInstallments: paidInst, nextDueDate: next, overdueAmount: overdue, lastPaymentDate: last, status, lateFee: fee,
+      interest: charged, totalPayable: r2(P + charged), installments: term || dues.length,
+      installmentAmount: prin > 0.004 ? amtFor(prin) : (dues.length ? dues[dues.length - 1].amount : amtFor(P)),
+      finalDueDate: termEnd || (prin <= 0.004 ? last : ''), principalLeft: prin, interestPaid: intPaid,
+      interestPending: Math.max(0, r2(charged - intPaid)), dueAmount: dueAmt,
+      _after: after, _split: split, _dues: dues, _proj: proj, _termEnd: termEnd
+    };
+  }
+  const IO_KEYS = ['totalPaid', 'balance', 'paidInstallments', 'nextDueDate', 'overdueAmount', 'lastPaymentDate', 'status', 'lateFee', 'interest', 'totalPayable',
+    'installments', 'installmentAmount', 'finalDueDate', 'principalLeft', 'interestPaid', 'interestPending', 'dueAmount'];
+  // Interest-only schedule rows: months already due, the coming months and the principal.
+  function ioRows(c) {
+    const x = c._io; if (!x) return [];
+    const t = today(), paidInt = x.interestPaid;
+    const rows = x._dues.map(d => ({ date: d.date, day: dayName(d.date), amount: d.amount, kind: 'Interest',
+      status: paidInt + 0.005 >= d.cum ? 'Paid' : paidInt > d.cum - d.amount ? 'Partial' : d.date < t ? 'Overdue' : d.date === t ? 'Due Today' : 'Upcoming' }));
+    x._proj.forEach(d => rows.push({ date: d.date, day: dayName(d.date), amount: d.amount, kind: 'Interest', status: paidInt + 0.005 >= d.cum ? 'Paid' : paidInt > d.cum - d.amount ? 'Partial' : d.date === t ? 'Due Today' : 'Upcoming' }));
+    if (x.principalLeft > 0.004) {
+      const pd0 = x._termEnd;
+      rows.push({ date: pd0 || '', day: pd0 ? dayName(pd0) : 'When settled', amount: x.principalLeft, kind: 'Principal',
+        status: pd0 && pd0 < t ? 'Overdue' : pd0 === t ? 'Due Today' : 'Upcoming' });
+    } else if (c.principal > 0) rows.push({ date: x.finalDueDate, day: x.finalDueDate ? dayName(x.finalDueDate) : '', amount: c.principal, kind: 'Principal', status: 'Paid' });
+    return rows;
   }
 
   /* ---------------- payment record / customer rating ---------------- */
   // When each installment was fully paid (waivers do not count as paying).
   function instTimeline(c) {
+    if (c.interestOnly) return c._io ? c._io._dues.map(d => ({ due: d.date, paidOn: d.paidOn })) : [];
     const sch = schedule(c), n = sch.length; if (!n) return [];
     const total = r2(c.totalPayable), inst = c.installmentAmount > 0 ? c.installmentAmount : total / n;
     const expBy = k => (k >= n ? total : Math.min(total, k * inst));
@@ -252,7 +349,8 @@
     db.customers.forEach(c => {
       st.disbursed += c.principal; st.receivable += c.totalPayable; st.outstanding += c.balance;
       st.overdue += c.overdueAmount; st.interestExpected += c.interest;
-      if (c.totalPayable > 0) st.interestEarned += Math.min(c.totalPaid, c.totalPayable) * c.interest / c.totalPayable;
+      if (c.interestOnly) st.interestEarned += +c.interestPaid || 0;
+      else if (c.totalPayable > 0) st.interestEarned += Math.min(c.totalPaid, c.totalPayable) * c.interest / c.totalPayable;
       st.lateFees = (st.lateFees || 0) + (+c.lateFee || 0);
       st.counts[c.status] = (st.counts[c.status] || 0) + 1;
       if (c.status === 'Due Today' || c.status === 'Overdue') st.dueTodayAmt += dueNow(c);
@@ -371,6 +469,14 @@
     S.db.customers.forEach(c => { S.cmap[c.id] = c; });
     S.db.payments.forEach(p => { (S.pmap[p.customerId] = S.pmap[p.customerId] || []).push(p); });
     Object.values(S.pmap).forEach(l => l.sort((a, b) => (b.date + to24(b.time) + b.recordedAt).localeCompare(a.date + to24(a.time) + a.recordedAt)));
+    // Interest-only loans: month-by-month detail and the interest / principal part of each payment.
+    const t = today(), cfg = lateCfg();
+    S.db.customers.forEach(c => {
+      if (!c.interestOnly) return;
+      const asc = (S.pmap[c.id] || []).slice().reverse();
+      c._io = ioCalc(c, asc, t, cfg);
+      asc.forEach((p, i) => { p._int = c._io._split[i].int; p._prin = c._io._split[i].prin; });
+    });
   }
 
   function time12(t) {
@@ -379,6 +485,7 @@
   }
 
   function computeLoan(c, pays, t) {
+    if (c.interestOnly) { const x = ioCalc(c, pays, t); const o = {}; IO_KEYS.forEach(k => { o[k] = x[k]; }); o._after = x._after; return o; }
     const total = r2(c.totalPayable);
     let paid = 0, last = '';
     pays.forEach(p => { paid += +p.amount || 0; if (p.date > last) last = p.date; });
@@ -412,7 +519,7 @@
       S.db.payments.push({
         id: 'Pending', clientId: q.clientId, customerId: c.id, customerName: c.name, amount: +p.amount, date: p.date,
         time: time12(p.time), day: dayName(p.date), mode: p.mode, reference: p.reference || '', note: p.note || '',
-        balanceAfter: 0, recordedBy: S.role, recordedAt: new Date(q.at).toISOString(), pending: true, error: q.error || ''
+        balanceAfter: 0, recordedBy: S.role, recordedAt: new Date(q.at).toISOString(), pending: true, error: q.error || '', towards: p.towards || ''
       });
       touched.add(c.id);
     });
@@ -422,8 +529,10 @@
       const list = S.db.payments.filter(p => p.customerId === id)
         .sort((a, b) => (a.date + to24(a.time) + a.recordedAt).localeCompare(b.date + to24(b.time) + b.recordedAt));
       let run = c.totalPayable;
-      list.forEach(p => { run = r2(run - p.amount); p.balanceAfter = Math.max(0, run); });
-      Object.assign(c, computeLoan(c, list, t));
+      const d = computeLoan(c, list, t);
+      list.forEach((p, i) => { run = r2(run - p.amount); p.balanceAfter = d._after ? d._after[i] : Math.max(0, run); });
+      delete d._after;
+      Object.assign(c, d);
     });
   }
 
@@ -856,7 +965,7 @@
       const tot = pays.reduce((a, p) => a + p.amount, 0);
       const byMode = {}; pays.forEach(p => { byMode[p.mode] = (byMode[p.mode] || 0) + p.amount; });
       let interest = 0;
-      pays.forEach(p => { const c = S.cmap[p.customerId]; if (c && c.totalPayable) interest += p.amount * c.interest / c.totalPayable; });
+      pays.forEach(p => { const c = S.cmap[p.customerId]; if (c && c.interestOnly) interest += p._int != null ? p._int : 0; else if (c && c.totalPayable) interest += p.amount * c.interest / c.totalPayable; });
       const newLoans = db.customers.filter(c => (c.startDate || '').slice(0, 7) === mk);
       const closed = db.customers.filter(c => c.status === 'Completed' && (c.lastPaymentDate || '').slice(0, 7) === mk);
       const top = {}; pays.forEach(p => { top[p.customerName] = (top[p.customerName] || 0) + p.amount; });
@@ -978,11 +1087,12 @@
   }
 
   function custCard(c) {
-    const pct = c.totalPayable ? Math.min(100, Math.round(c.totalPaid / c.totalPayable * 100)) : 0;
+    const pct = c.interestOnly ? (c.principal ? Math.min(100, Math.round((c.principal - c.principalLeft) / c.principal * 100)) : 0)
+      : c.totalPayable ? Math.min(100, Math.round(c.totalPaid / c.totalPayable * 100)) : 0;
     const cls = { 'Overdue': 's-overdue', 'Due Today': 's-due', 'Completed': 's-completed' }[c.status] || '';
     const per = { Daily: '/day', Weekly: '/week', Monthly: '/month', 'One-time': ' once' }[c.frequency] || '';
     const sub = c.status === 'Completed' ? `Fully collected  |  ${fd(c.lastPaymentDate)}` :
-      `${esc(c.loanType)}  |  ${inr(c.installmentAmount)}${per}  |  ${c.status === 'Overdue' ? 'Overdue ' + inr(c.overdueAmount) : 'Next ' + fds(c.nextDueDate)}`;
+      `${esc(c.loanType)}  |  ${inr(c.installmentAmount)}${per}${c.interestOnly ? ' interest' : ''}  |  ${c.status === 'Overdue' ? 'Overdue ' + inr(c.overdueAmount) : 'Next ' + fds(c.nextDueDate)}`;
     return `<button class="ccard ${cls}" data-act="nav" data-to="#/customer/${esc(c.id)}">${avatar(c.name)}
       <div class="cc-main"><div class="cc-top"><span class="cc-name">${esc(c.name)}</span>${pill(c.status)}</div>
       <div class="cc-sub">${sub}</div>
@@ -995,7 +1105,9 @@
     const c = S.cmap[id];
     if (!c) { setTop('Customer', { back: '#/customers' }); view(`<div class="card">${emptyState('user-x', 'Customer not found', 'It may have been deleted')}</div>`); return; }
     const pays = S.pmap[id] || [];
-    const pct = c.totalPayable ? Math.min(100, Math.round(c.totalPaid / c.totalPayable * 100)) : 0;
+    const io = !!c.interestOnly;
+    const pct = io ? (c.principal ? Math.min(100, Math.round((c.principal - c.principalLeft) / c.principal * 100)) : 0)
+      : c.totalPayable ? Math.min(100, Math.round(c.totalPaid / c.totalPayable * 100)) : 0;
     const due = dueNow(c);
     const done = c.status === 'Completed';
     const ringCol = done ? 'var(--green)' : c.status === 'Overdue' ? 'var(--red)' : 'var(--primary)';
@@ -1019,9 +1131,17 @@
 
       <section class="bal-card">
         <div class="bc-top"><div><label>${done ? 'Loan closed' : 'Balance to collect'}</label><div class="bc-amt" style="color:${done ? 'var(--green)' : 'inherit'}">${inr(c.balance)}</div>
-          <div class="bc-of">Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable)}${c.lateFee > 0 ? ' + late fee ' + inr(c.lateFee) : ''}</div></div>
-          <div class="ring" style="--p:${pct};--c:${ringCol}"><span>${pct}%</span></div></div>
-        <div class="bc-grid">
+          <div class="bc-of">${io ? `Principal ${inr(c.principalLeft)}${c.interestPending > 0 ? ' + interest ' + inr(c.interestPending) : ''}${feeOut(c) > 0 ? ' + late fee ' + inr(feeOut(c)) : ''}` : `Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable)}${c.lateFee > 0 ? ' + late fee ' + inr(c.lateFee) : ''}`}</div></div>
+          <div class="ring" style="--p:${pct};--c:${ringCol}"><span>${io ? `<i class="ring-io">${pct}%<small>principal</small></i>` : pct + '%'}</span></div></div>
+        ${io ? `<div class="bc-grid">
+          <div><label>Monthly interest</label><b>${inr(c.installmentAmount)} / month</b><div class="small muted">${c.interestMode === 'PERCENT' ? c.rate + '% of ' + inr(c.principalLeft || c.principal) : 'Fixed amount'}</div></div>
+          <div><label>Interest received</label><b style="color:var(--green)">${inr(c.interestPaid)}</b><div class="small muted">${c.paidInstallments} of ${c._io ? c._io._dues.length : 0} month(s) paid</div></div>
+          <div><label>Next due date</label><b>${done ? '-' : fd(c.nextDueDate)}</b>${!done && c.nextDueDate ? `<div class="small muted">${dayName(c.nextDueDate)}, ${rel(c.nextDueDate)}</div>` : ''}</div>
+          <div><label>Amount due now</label><b style="color:${c.overdueAmount > 0 ? 'var(--red)' : 'inherit'}">${inr(due)}</b></div>
+          <div><label>Principal due</label><b>${c.principalLeft <= 0 ? 'Repaid' : c.months > 0 ? fd(c._io ? c._io._termEnd : c.finalDueDate) : 'When settled'}</b>${c.principalLeft > 0 && c.principalLeft < c.principal ? `<div class="small muted">${inr(c.principal - c.principalLeft)} repaid</div>` : ''}</div>
+          <div><label>Overdue</label><b style="color:${c.overdueAmount > 0 ? 'var(--red)' : 'var(--green)'}">${inr(c.overdueAmount)}</b></div>
+          ${c.lateFee > 0 ? `<div><label>Late fee</label><b style="color:var(--amber)">${inr(c.lateFee)}</b><div class="small muted">${feeOut(c) > 0 ? inr(feeOut(c)) + ' unpaid' : 'Paid'}</div></div>` : ''}
+        </div>` : `<div class="bc-grid">
           <div><label>Installment</label><b>${inr(c.installmentAmount)} / ${per}</b></div>
           <div><label>Paid installments</label><b>${c.paidInstallments} of ${rows.length}</b></div>
           <div><label>Next due date</label><b>${done ? '-' : fd(c.nextDueDate)}</b>${!done && c.nextDueDate ? `<div class="small muted">${dayName(c.nextDueDate)}, ${rel(c.nextDueDate)}</div>` : ''}</div>
@@ -1030,7 +1150,7 @@
           <div><label>Overdue</label><b style="color:${c.overdueAmount > 0 ? 'var(--red)' : 'var(--green)'}">${inr(c.overdueAmount)}</b></div>
           ${c.lateFee > 0 ? `<div><label>Late fee</label><b style="color:var(--amber)">${inr(c.lateFee)}</b><div class="small muted">${feeOut(c) > 0 ? inr(feeOut(c)) + ' unpaid' : 'Paid'}</div></div>` : ''}
           ${c.lateFeeOff && lateCfg().on ? `<div><label>Late fee</label><b>Off for this loan</b></div>` : ''}
-        </div>
+        </div>`}
         ${done ? `<div class="done-banner st-completed">${ic('badge-check')} Fully collected${c.lastPaymentDate ? ' on ' + fd(c.lastPaymentDate) : ''}</div>` :
           c.overdueAmount > 0 ? `<div class="done-banner st-overdue">${ic('triangle-alert')} ${inr(c.overdueAmount)} overdue since ${fd(c.nextDueDate)}</div>` : ''}
       </section>
@@ -1046,10 +1166,11 @@
       <div class="card"><div class="card-h">Payment history <span class="count">${pays.length}</span></div>
         ${pays.length ? pays.map(p => payItem(p)).join('') : emptyState('receipt', 'No payments yet', 'Tap Add payment when the customer pays')}</div>
 
-      <details class="card"><summary class="card-h">Installment schedule <span class="count">${rows.length}</span>${ic('chevron-down', 'chev')}</summary>
+      <details class="card" ${io ? 'open' : ''}><summary class="card-h">${io ? 'Monthly interest' : 'Installment schedule'} <span class="count">${rows.length}</span>${ic('chevron-down', 'chev')}</summary>
         <div class="sched">${rows.map((r, i) => {
           const cls = { Paid: 'paid', Overdue: 'overdue', 'Due Today': 'today', Partial: 'partial' }[r.status] || '';
           const col = { Paid: 'var(--green)', Overdue: 'var(--red)', 'Due Today': 'var(--amber)', Partial: 'var(--blue)' }[r.status] || 'var(--muted)';
+          if (r.kind === 'Principal') return `<div class="sch-row sch-prin ${cls}"><div class="sch-no">${ic('landmark')}</div><div><b>Principal</b><small>${r.date ? fd(r.date) : esc(r.day)}</small></div><div style="text-align:right"><b>${inr(r.amount)}</b></div><div style="font-size:12px;font-weight:700;color:${col};min-width:64px;text-align:right">${r.status}</div></div>`;
           return `<div class="sch-row ${cls}"><div class="sch-no">${i + 1}</div><div><b>${fd(r.date)}</b><small>${r.day}</small></div><div style="text-align:right"><b>${inr(r.amount)}</b></div><div style="font-size:12px;font-weight:700;color:${col};min-width:64px;text-align:right">${r.status}</div></div>`;
         }).join('')}</div></details>
 
@@ -1065,13 +1186,16 @@
 
       <div class="card"><div class="card-h">Loan details</div><dl class="kv">
         <div><dt>Amount given</dt><dd>${inr(c.principal)}</dd></div>
-        <div><dt>Interest</dt><dd>${inr(c.interest)}${c.interestMode === 'PERCENT' ? ` (${c.rate}% x ${c.months} mo)` : ''}</dd></div>
+        ${io ? `<div><dt>Interest</dt><dd>${c.interestMode === 'PERCENT' ? c.rate + '% a month' : inr(c.monthlyInterest) + ' a month (fixed)'}</dd></div>
+        <div><dt>Duration</dt><dd>${c.months > 0 ? c.months + ' month(s)' : 'Not fixed, until settled'}</dd></div>
+        <div><dt>Interest charged so far</dt><dd>${inr(c.interest)}</dd></div>
+        <div><dt>Principal repaid</dt><dd>${inr(c.principal - c.principalLeft)}</dd></div>` : `<div><dt>Interest</dt><dd>${inr(c.interest)}${c.interestMode === 'PERCENT' ? ` (${c.rate}% x ${c.months} mo)` : ''}</dd></div>
         <div><dt>Total payable</dt><dd>${inr(c.totalPayable)}</dd></div>
-        <div><dt>Collection</dt><dd>${esc(c.frequency)} x ${c.installments}${c.skipSundays ? ' (no Sundays)' : ''}</dd></div>
+        <div><dt>Collection</dt><dd>${esc(c.frequency)} x ${c.installments}${c.skipSundays ? ' (no Sundays)' : ''}</dd></div>`}
         <div><dt>Loan date</dt><dd>${fd(c.startDate)}</dd></div>
         <div><dt>First due</dt><dd>${fd(c.firstDueDate)}</dd></div>
         <div><dt>Last payment</dt><dd>${fd(c.lastPaymentDate)}</dd></div>
-        <div><dt>Effective rate</dt><dd>${effRate(c)}</dd></div>
+        ${io ? '' : `<div><dt>Effective rate</dt><dd>${effRate(c)}</dd></div>`}
       </dl>${isAdmin() ? `<button class="btn outline block" style="margin-top:12px" data-act="agreement" data-id="${esc(c.id)}">${ic('file-signature')} Loan agreement with signature</button>` : ''}</div>
 
       <div class="card"><div class="card-h">Customer info</div><dl class="kv">
@@ -1128,6 +1252,7 @@
       <div class="pi-main"><b>${inr(p.amount)}</b>${showName ? `<small style="color:var(--text);font-weight:700">${esc(p.customerName)}</small>` : ''}
         <small>${fd(p.date)}  |  ${esc(p.day)}  |  ${esc(p.time)}</small>
         <small>${esc(p.mode)}${p.reference ? '  |  ' + esc(p.reference) : ''}${p.note ? '  |  ' + esc(p.note) : ''}</small>
+        ${p._int != null ? `<small class="io-split">${p._int > 0 ? `<span class="tag tag-int">Interest ${inr(p._int)}</span>` : ''}${p._prin > 0 ? `<span class="tag tag-prin">Principal ${inr(p._prin)}</span>` : ''}</small>` : ''}
         ${p.pending ? `<span class="tag ${p.error ? 'tag-err' : 'tag-warn'}">${ic(p.error ? 'circle-alert' : 'cloud-off')}${p.error ? 'Sync failed' : 'Waiting to sync'}</span>` : ''}</div>
       <div class="pi-side"><small>Balance</small><span>${inr(p.balanceAfter)}</span>
         <div class="pi-acts"><button class="mini" data-act="receipt" data-id="${esc(pid)}" aria-label="Send receipt">${ic('send')}</button>
@@ -1143,9 +1268,10 @@
   }
 
   /* ---------------- add / edit form ---------------- */
-  const LOAN_TYPES = ['Monthly Interest', 'Daily Finance', 'Weekly Finance', 'Custom'];
+  const LOAN_TYPES = ['Monthly Interest', 'Interest Only', 'Daily Finance', 'Weekly Finance', 'Custom'];
   const PRESETS = {
     'Monthly Interest': { mode: 'PERCENT', freq: 'Monthly' },
+    'Interest Only': { mode: 'PERCENT', freq: 'Monthly' },
     'Daily Finance': { mode: 'FLAT', freq: 'Daily', n: 100 },
     'Weekly Finance': { mode: 'FLAT', freq: 'Weekly', n: 12 },
     'Custom': {}
@@ -1202,12 +1328,13 @@
         ${fld('principal', 'Amount given (principal)', 'number', d.principal, { req: 1, pre: '₹', ph: '100000' })}
         <label class="fl">Interest</label>
         <div class="seg" id="segMode"><button type="button" data-v="PERCENT">${ic('percent')} % per month</button><button type="button" data-v="FLAT">${ic('indian-rupee')} Fixed amount</button></div>
-        <div class="grid2"><div id="rateBox">${fld('rate', 'Rate % / month', 'number', d.rate)}</div>${fld('months', 'Duration (months)', 'number', d.months, { ph: '2' })}</div>
+        <div class="grid2"><div id="rateBox">${fld('rate', 'Rate % / month', 'number', d.rate)}</div><div id="miBox">${fld('monthlyInterest', 'Interest every month', 'number', d.monthlyInterest || '', { pre: '₹', ph: '2000' })}</div><div id="monthsBox">${fld('months', 'Duration (months)', 'number', d.interestOnly && !(+d.months) ? '' : d.months, { ph: '2' })}</div></div>
+        <div id="ioNote" class="alert info io-note">${ic('info')}<div>The customer pays only the interest every month and repays the full principal at the end. <b>Leave the duration empty</b> if you do not know when they will settle: the interest then keeps coming every month until they do.</div></div>
         <div id="flatBox">${fld('interest', 'Interest amount', 'number', d.interest, { pre: '₹', ph: '10000' })}</div>
-        <label class="fl">Collection frequency</label>
+        <div id="emiBox"><label class="fl">Collection frequency</label>
         <div class="seg" id="segFreq">${['Daily', 'Weekly', 'Monthly', 'One-time'].map(f => `<button type="button" data-v="${f}">${f}</button>`).join('')}</div>
         <div class="grid2"><div id="nBox">${fld('installments', 'No. of installments', 'number', d.installments)}</div>${fld('installmentAmount', 'Each installment', 'number', d.installmentAmount, { pre: '₹', hint: 'Auto-calculated, editable' })}</div>
-        <label class="check" id="skipWrap"><input type="checkbox" id="f_skipSundays" ${d.skipSundays ? 'checked' : ''}> No collection on Sundays</label>
+        <label class="check" id="skipWrap"><input type="checkbox" id="f_skipSundays" ${d.skipSundays ? 'checked' : ''}> No collection on Sundays</label></div>
         <div class="grid2">${fld('startDate', 'Loan date', 'date', d.startDate, { req: 1 })}${fld('firstDueDate', 'First due date', 'date', d.firstDueDate, { req: 1 })}</div>
       </div>
 
@@ -1226,16 +1353,45 @@
     const F = n => $('#f_' + n);
     const setSeg = (sel, v) => $$(sel + ' button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
 
+    const isIo = () => st.type === 'Interest Only';
     function vis() {
       setSeg('#segType', st.type); setSeg('#segMode', st.mode); setSeg('#segFreq', st.freq);
+      const io = isIo();
       $('#rateBox').hidden = st.mode !== 'PERCENT';
-      $('#flatBox').hidden = st.mode !== 'FLAT';
+      $('#miBox').hidden = !(io && st.mode === 'FLAT');
+      $('#flatBox').hidden = io || st.mode !== 'FLAT';
+      $('#emiBox').hidden = io; $('#ioNote').hidden = !io;
+      $('#segMode').innerHTML = io ? `<button type="button" data-v="PERCENT">${ic('percent')} % per month</button><button type="button" data-v="FLAT">${ic('indian-rupee')} Fixed amount a month</button>`
+        : `<button type="button" data-v="PERCENT">${ic('percent')} % per month</button><button type="button" data-v="FLAT">${ic('indian-rupee')} Fixed amount</button>`;
+      setSeg('#segMode', st.mode);
+      $('#monthsBox label').textContent = io ? 'Months (optional)' : 'Duration (months)';
+      F('months').placeholder = io ? 'Not fixed' : '2';
+      icons();
       $('#skipWrap').hidden = st.freq !== 'Daily';
       $('#nBox').style.opacity = st.freq === 'One-time' ? .5 : 1;
       F('installments').readOnly = st.freq === 'One-time';
     }
 
+    function calcIo() {
+      const P = +F('principal').value || 0, months = Math.max(0, Math.round(+F('months').value || 0));
+      const mi = st.mode === 'PERCENT' ? Math.round(P * (+F('rate').value || 0) / 100) : r2(+F('monthlyInterest').value || 0);
+      if (st.firstAuto) F('firstDueDate').value = autoFirst(F('startDate').value, 'Monthly', 1);
+      const first = F('firstDueDate').value, end = months > 0 && first ? addMonths(first, months - 1) : '';
+      const rate = P > 0 ? r2(mi / P * 100) : 0, day = first ? pd(first).getDate() : 0;
+      $('#sumCard').innerHTML = `<h4>${ic('calculator')} Loan summary</h4>
+        <label>Interest every month</label><div class="sum-big">${inr(mi)}</div>
+        <div class="sum-grid">
+          <div><label>Principal</label><b>${inr(P)}</b></div><div><label>Rate</label><b>${rate ? rate + '% / month' : '-'}</b></div>
+          <div><label>First interest due</label><b>${fd(first)}</b></div><div><label>Due every month on</label><b>${day ? 'Day ' + day : '-'}</b></div>
+          <div><label>Principal repaid</label><b>${end ? fd(end) : 'When the customer settles'}</b></div>
+          <div><label>${months ? 'Total interest (' + months + ' mo)' : 'Interest a year'}</label><b>${inr(mi * (months || 12))}</b></div>
+          ${months ? `<div><label>Customer will pay</label><b>${inr(P + mi * months)}</b></div><div><label>Last month</label><b>${inr(P + mi)}</b></div>` : ''}
+        </div>
+        <div class="small" style="opacity:.8">If part of the principal is repaid early${st.mode === 'PERCENT' ? ', the monthly interest goes down from the next month' : ', the fixed interest stays the same (edit the amount if you agree a lower one)'}.</div>`;
+      icons();
+    }
     function calc() {
+      if (isIo()) return calcIo();
       const P = +F('principal').value || 0;
       const months = +F('months').value || 0;
       let I = st.mode === 'PERCENT' ? r2(P * (+F('rate').value || 0) * months / 100) : r2(+F('interest').value || 0);
@@ -1273,6 +1429,7 @@
       if (p.freq) st.freq = p.freq;
       if (p.n) { F('installments').value = p.n; st.nManual = true; }
       if (st.type === 'Monthly Interest') { st.nManual = false; if (!F('rate').value) F('rate').value = +s.DEFAULT_RATE || 2; }
+      if (st.type === 'Interest Only' && !F('rate').value) F('rate').value = +s.DEFAULT_RATE || 2;
       st.instAuto = true; st.firstAuto = true;
       vis(); calc();
     };
@@ -1282,7 +1439,7 @@
       if (st.freq !== 'Monthly') st.nManual = true;
       vis(); calc();
     };
-    ['principal', 'rate', 'months', 'interest', 'startDate'].forEach(n => F(n).addEventListener('input', () => { if (c && n !== 'startDate') st.instAuto = true; calc(); }));
+    ['principal', 'rate', 'months', 'interest', 'startDate', 'monthlyInterest'].forEach(n => F(n).addEventListener('input', () => { if (c && n !== 'startDate') st.instAuto = true; calc(); }));
     F('installments').addEventListener('input', () => { st.nManual = true; st.instAuto = true; calc(); });
     F('installmentAmount').addEventListener('input', () => { st.instAuto = false; calc(); });
     F('firstDueDate').addEventListener('input', () => { st.firstAuto = false; calc(); });
@@ -1337,6 +1494,7 @@
         email: F('email').value.trim(), address: F('address').value.trim(), idProof: F('idProof').value.trim(), guarantor: F('guarantor').value.trim(),
         loanType: st.type, principal: +F('principal').value || 0, interestMode: st.mode, rate: +F('rate').value || 0, months: +F('months').value || 0,
         interest: +F('interest').value || 0, frequency: st.freq, installments: +F('installments').value || 1,
+        interestOnly: isIo(), monthlyInterest: +F('monthlyInterest').value || 0,
         installmentAmount: +F('installmentAmount').value || 0, skipSundays: F('skipSundays').checked,
         startDate: F('startDate').value, firstDueDate: F('firstDueDate').value, reminder: F('reminder').checked, notes: F('notes').value.trim(),
         location: F('location').value.trim(), language: st.lang, lateFeeOff: F('lateFeeOff') ? F('lateFeeOff').checked : !!(c && c.lateFeeOff)
@@ -1344,7 +1502,10 @@
       if (!obj.name) return toast('Enter customer name', 'err');
       if (!/^\+?\d{10,13}$/.test(obj.phone.replace(/[\s-]/g, ''))) return toast('Enter a valid 10-digit mobile number', 'err');
       if (obj.principal <= 0) return toast('Enter the amount given', 'err');
-      if (st.mode === 'PERCENT' && obj.months <= 0) return toast('Enter duration in months', 'err');
+      if (obj.interestOnly) {
+        if (st.mode === 'PERCENT' && obj.rate <= 0) return toast('Enter the interest rate % a month', 'err');
+        if (st.mode === 'FLAT' && obj.monthlyInterest <= 0) return toast('Enter the interest amount for each month', 'err');
+      } else if (st.mode === 'PERCENT' && obj.months <= 0) return toast('Enter duration in months', 'err');
       try {
         const r = await api('saveCustomer', { customer: obj });
         toast(c ? 'Profile updated' : 'Profile created');
@@ -1358,10 +1519,14 @@
   // pre: optional prefill for a new payment { amount, mode, date, note } (used by voice entry).
   function openPaySheet(c, pay, pre) {
     pre = pay ? {} : (pre || {});
-    const due = dueNow(c);
+    const due = dueNow(c), io = !!c.interestOnly;
     const def = pay ? pay.amount : (pre.amount || due || Math.min(c.installmentAmount, c.balance));
-    const chips = [['Installment', Math.min(c.installmentAmount, c.balance)], ['Due now', due], ['Full balance', c.balance]].filter((x, i, a) => x[1] > 0 && a.findIndex(y => y[1] === x[1]) === i);
+    // Interest-only: unpaid interest (and late fee) is what "Settle" adds to the principal.
+    const settle = io ? r2(c.balance) : 0;
+    const chips = (io ? [['Interest due', Math.max(0, r2(due - (c._io && c._io._termEnd && c._io._termEnd <= (c.nextDueDate > today() ? c.nextDueDate : today()) ? c.principalLeft : 0)))], ['1 month', c.installmentAmount], ['Settle in full', settle]]
+      : [['Installment', Math.min(c.installmentAmount, c.balance)], ['Due now', due], ['Full balance', c.balance]]).filter((x, i, a) => x[1] > 0 && a.findIndex(y => y[1] === x[1]) === i);
     let mode = pay ? pay.mode : (pre.mode || 'Cash');
+    let towards = pay ? (pay.towards || '') : '';
     sheet(`<h3>${pay ? 'Edit payment' : 'Record payment'}</h3><p class="sub">${esc(c.name)}  |  Balance ${inr(c.balance + (pay ? pay.amount : 0))}</p>
       <div class="amt-input"><span>₹</span><input id="pAmt" type="number" inputmode="decimal" step="any" min="0" value="${def || ''}"></div>
       ${pay ? '' : `<div class="quick">${chips.map(x => `<button type="button" data-v="${x[1]}">${x[0]}  ${inr(x[1])}</button>`).join('')}</div>`}
@@ -1370,6 +1535,9 @@
         <div class="fld"><label>Time</label><div class="inp"><input id="pTime" type="time" value="${pay ? to24(pay.time) : nowTime()}"></div></div>
       </div>
       <div class="small muted" id="pDay" style="margin:-4px 2px 10px"></div>
+      ${io ? `<label class="fl">This payment is for</label>
+      <div class="seg wrap" id="pTow">${[['', 'Auto'], ['Interest', 'Interest'], ['Principal', 'Principal']].map(x => `<button type="button" data-v="${x[0]}" class="${x[0] === towards ? 'on' : ''}">${x[1]}</button>`).join('')}</div>
+      <div class="small muted" id="pTowHint" style="margin:-4px 2px 10px"></div>` : ''}
       <label class="fl">Payment mode</label>
       <div class="seg wrap" id="pMode">${['Cash', 'UPI', 'Bank', 'Cheque', 'Other', 'Waiver'].map(m => `<button type="button" data-v="${m}" class="${m === mode ? 'on' : ''}">${m}</button>`).join('')}</div>
       <div class="fld"><label>Reference / UTR (optional)</label><div class="inp"><input id="pRef" value="${esc(pay ? pay.reference : '')}" placeholder="UPI ref, cheque no..."></div></div>
@@ -1379,6 +1547,15 @@
       const amt = $('#pAmt', body);
       const upd = () => {
         const a = +amt.value || 0, bal = c.balance + (pay ? pay.amount : 0);
+        if (io) {
+          // Preview of the split (an edited payment is shown as if it were new).
+          const pend = Math.max(0, r2(c.balance - c.principalLeft)), prin = c.principalLeft;
+          let toPrin = 0;
+          if (towards !== 'Interest') toPrin = Math.max(0, Math.min(r2(a - Math.min(a, towards === 'Principal' ? 0 : pend)), prin));
+          const toInt = r2(a - toPrin);
+          $('#pTowHint', body).textContent = towards === 'Interest' ? 'All of it counts as interest (extra covers the coming months).' : towards === 'Principal' ? 'All of it reduces the principal.' : 'Unpaid interest is cleared first; the rest reduces the principal.';
+          $('#pAfter', body).innerHTML = a > 0 && !pay ? `Interest <b>${inr(toInt)}</b>  |  Principal <b>${inr(toPrin)}</b><br>Principal left after this: <b>${inr(r2(prin - toPrin))}</b>` : '';
+        } else
         $('#pAfter', body).innerHTML = a > 0 ? `Balance after this payment: <b>${inr(Math.max(0, bal - a))}</b>${a > bal + 0.5 ? ' <span style="color:var(--red)">(more than balance)</span>' : ''}` : '';
         $('#pDay', body).textContent = $('#pDate', body).value ? dayName($('#pDate', body).value) : '';
         $$('.quick button', body).forEach(b => b.classList.toggle('on', +b.dataset.v === a));
@@ -1387,8 +1564,9 @@
       setTimeout(() => amt.select(), 250);
       $$('.quick button', body).forEach(b => b.onclick = () => { amt.value = b.dataset.v; upd(); });
       $('#pMode', body).onclick = e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.v; $$('#pMode button', body).forEach(x => x.classList.toggle('on', x === b)); };
+      if (io) $('#pTow', body).onclick = e => { const b = e.target.closest('button'); if (!b) return; towards = b.dataset.v; $$('#pTow button', body).forEach(x => x.classList.toggle('on', x === b)); upd(); };
       $('#pSave', body).onclick = async () => {
-        const payment = { id: pay ? pay.id : undefined, customerId: c.id, amount: +amt.value || 0, date: $('#pDate', body).value, time: $('#pTime', body).value, mode, reference: $('#pRef', body).value.trim(), note: $('#pNote', body).value.trim() };
+        const payment = { id: pay ? pay.id : undefined, customerId: c.id, amount: +amt.value || 0, date: $('#pDate', body).value, time: $('#pTime', body).value, mode, reference: $('#pRef', body).value.trim(), note: $('#pNote', body).value.trim(), towards: io ? towards : '' };
         if (payment.amount <= 0) return toast('Enter amount', 'err');
         if (!pay) payment.clientId = 'D' + Date.now().toString(36) + randHex(4);
         const saveOffline = () => {
@@ -2134,7 +2312,7 @@
     S, LS, CFG, brandName, lateCfg, lateFee, feeOut, rating, ratingCard, instTimeline, stars, quickPay, pill, effRate, payLink, $, $$, esc, ic, icons, nf, r2, inr, compact, pad, ymd, pd, today, addDays, addMonths, MON, DAYS,
     fd, fds, fdt, dayName, diffDays, rel, initials, avColor, avatar, isAdmin, isIOS, normPhone, waLink, smsLink, set,
     api, setPriv, toast, sheet, closeSheet, confirmBox, setTop, view, emptyState, menuItem, fld, pwdField,
-    qrCanvas, upiUrl, downloadBlob, blobToB64, copyText, shareSheet, schedule, scheduleRows, dueNow, gcalLink,
+    qrCanvas, upiUrl, downloadBlob, blobToB64, copyText, shareSheet, schedule, scheduleRows, dueNow, gcalLink, ioCalc, ioRows,
     openPaySheet, destroyCharts, router, time12, to24,
     route: (re, fn) => ROUTES.push([re, fn]),
     act: o => Object.assign(ACT, o),

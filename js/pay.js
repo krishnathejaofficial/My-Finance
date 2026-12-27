@@ -35,6 +35,7 @@
   }
   function dueNow(c, today) {
     if (c.balance <= 0) return 0;
+    if (c.interestOnly) return +c.dueAmount || 0;
     const sch = schedule(c), n = sch.length;
     const inst = c.installmentAmount > 0 ? c.installmentAmount : c.totalPayable / n;
     const target = c.nextDueDate && c.nextDueDate > today ? c.nextDueDate : today;
@@ -72,20 +73,21 @@
     document.title = (d.business || 'Loan') + ' - ' + c.name;
     $('#bizName').textContent = d.business || 'Loan statement';
     $('#bizSub').textContent = [d.phone, 'Statement for ' + c.name].filter(Boolean).join('  |  ');
-    const pct = c.totalPayable ? Math.min(100, Math.round(c.totalPaid / c.totalPayable * 100)) : 0;
+    const pct = c.interestOnly ? (c.principal ? Math.min(100, Math.round((c.principal - c.principalLeft) / c.principal * 100)) : 0)
+      : c.totalPayable ? Math.min(100, Math.round(c.totalPaid / c.totalPayable * 100)) : 0;
     const due = dueNow(c, today);
     const done = c.status === 'Completed';
     const upi = (amt) => d.upiId ? `upi://pay?pa=${d.upiId}&pn=${encodeURIComponent(d.upiName || d.business || 'Payee')}&cu=INR${amt > 0 ? '&am=' + (+amt).toFixed(2) : ''}&tn=${encodeURIComponent('Loan ' + c.id)}` : '';
     $('#root').innerHTML = `
       <section class="bal-card float-card">
         <div class="bc-top"><div><label>${done ? 'Loan fully paid' : 'Balance to pay'}</label><div class="bc-amt" style="color:${done ? 'var(--green)' : 'inherit'}">${inr(c.balance)}</div>
-        <div class="bc-of">Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable + (+c.lateFee || 0))}</div>${c.lateFee > 0 ? `<div class="bc-of" style="color:var(--red)">Includes late fee ${inr(c.lateFee)}</div>` : ''}</div>
+        <div class="bc-of">${c.interestOnly ? `Principal ${inr(c.principalLeft)}${c.interestPending > 0 ? ' + interest ' + inr(c.interestPending) : ''}` : `Paid ${inr(c.totalPaid)} of ${inr(c.totalPayable + (+c.lateFee || 0))}`}</div>${c.lateFee > 0 ? `<div class="bc-of" style="color:var(--red)">Includes late fee ${inr(c.lateFee)}</div>` : ''}</div>
         <div class="ring" style="--p:${pct};--c:${done ? 'var(--green)' : c.status === 'Overdue' ? 'var(--red)' : 'var(--primary)'}"><span>${pct}%</span></div></div>
         <div class="bc-grid">
           <div><label>Status</label><span class="pill ${STATUS[c.status] || ''}">${esc(done ? 'Completed' : c.status)}</span></div>
-          <div><label>Installment</label><b>${inr(c.installmentAmount)} ${esc(c.frequency === 'One-time' ? '' : '/ ' + c.frequency.replace('ly', '').replace('Dai', 'day').toLowerCase())}</b></div>
+          ${c.interestOnly ? `<div><label>Monthly interest</label><b>${inr(c.installmentAmount)} / month</b></div>` : `<div><label>Installment</label><b>${inr(c.installmentAmount)} ${esc(c.frequency === 'One-time' ? '' : '/ ' + c.frequency.replace('ly', '').replace('Dai', 'day').toLowerCase())}</b></div>`}
           <div><label>Next due date</label><b>${done ? '-' : fd(c.nextDueDate)}</b></div>
-          <div><label>Final due date</label><b>${fd(c.finalDueDate)}</b></div>
+          <div><label>${c.interestOnly ? 'Principal due' : 'Final due date'}</label><b>${c.interestOnly && !(c.months > 0) ? (c.principalLeft > 0 ? 'When you settle' : 'Repaid') : fd(c.finalDueDate)}</b></div>
           ${c.overdueAmount > 0 ? `<div class="full" style="grid-column:1/-1"><div class="done-banner st-overdue" style="margin:0">${ic('triangle-alert')} Overdue amount ${inr(c.overdueAmount)}</div></div>` : ''}
         </div>
         ${done ? `<div class="done-banner st-completed">${ic('badge-check')} Thank you! Your loan is fully paid.</div>` : ''}
@@ -100,8 +102,10 @@
 
       <div class="card"><div class="card-h">Loan details</div><dl class="kv">
         <div><dt>Customer</dt><dd>${esc(c.name)}</dd></div><div><dt>Loan ID</dt><dd>${esc(c.id)}</dd></div>
-        <div><dt>Loan date</dt><dd>${fd(c.startDate)}</dd></div><div><dt>Total payable</dt><dd>${inr(c.totalPayable)}</dd></div>
-        <div><dt>Installments</dt><dd>${c.paidInstallments} of ${c.installments} paid</dd></div><div><dt>Frequency</dt><dd>${esc(c.frequency)}</dd></div>
+        <div><dt>Loan date</dt><dd>${fd(c.startDate)}</dd></div>${c.interestOnly ? `<div><dt>Principal</dt><dd>${inr(c.principal)}</dd></div>
+        <div><dt>Principal left</dt><dd>${inr(c.principalLeft)}</dd></div><div><dt>Interest paid</dt><dd>${inr(c.interestPaid)}</dd></div>
+        <div><dt>Interest pending</dt><dd>${inr(c.interestPending)}</dd></div><div><dt>Principal due</dt><dd>${c.months > 0 ? fd(c.finalDueDate) : 'When you settle'}</dd></div>` : `<div><dt>Total payable</dt><dd>${inr(c.totalPayable)}</dd></div>
+        <div><dt>Installments</dt><dd>${c.paidInstallments} of ${c.installments} paid</dd></div><div><dt>Frequency</dt><dd>${esc(c.frequency)}</dd></div>`}
       </dl></div>
 
       <div class="card"><div class="card-h">Payments received <span class="count">${d.payments.length}</span></div>

@@ -357,6 +357,10 @@
     years.forEach(y => holidays(y).forEach(h => { if (on[h.kind]) add(h.date, { type: h.kind, title: h.name, sub: (h.kind === 'holiday' ? 'Public holiday' : h.kind === 'festival' ? 'Festival' : 'Observance') + (h.tentative ? ' (date may change)' : ''), h }); }));
     if (on.dues) S.db.customers.forEach(c => {
       if (c.balance <= 0) return;
+      if (c.interestOnly) {
+        FT.ioRows(c).forEach(r => { if (r.status !== 'Paid' && r.date && r.date >= a && r.date <= b) add(r.date, { type: 'dues', title: c.name, sub: (r.kind === 'Principal' ? 'Principal ' : 'Interest ') + inr(r.amount) + (r.date < today() ? '  |  overdue' : ''), amount: r.amount, to: '#/customer/' + c.id, c }); });
+        return;
+      }
       const sch = schedule(c), inst = c.installmentAmount || c.totalPayable / (sch.length || 1);
       sch.forEach((d, i) => { if (i >= c.paidInstallments && d >= a && d <= b) add(d, { type: 'dues', title: c.name, sub: inr(Math.min(inst, c.balance)) + (d < today() ? '  |  overdue' : ''), amount: Math.min(inst, c.balance), to: '#/customer/' + c.id, c }); });
     });

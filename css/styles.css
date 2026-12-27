@@ -1030,3 +1030,14 @@ html.ts-xl .sheet { max-height: calc(92vh / 1.25); }
 .inp input.scanned, .inp textarea.scanned { background: color-mix(in srgb, var(--violet) 9%, transparent); }
 .fld:has(.scanned) label::after { content: ' (from card)'; color: var(--violet); font-weight: 600; }
 #ocrRe { margin-top: 8px; }
+
+/* ---------- v1.5: interest-only loans ---------- */
+.ring .ring-io { font-style: normal; display: flex; flex-direction: column; align-items: center; line-height: 1.05; }
+.ring .ring-io small { font-size: 9px; font-weight: 600; color: var(--muted); }
+.io-split { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.tag.tag-int { background: var(--green-soft); color: var(--green); }
+.tag.tag-prin { background: var(--blue-soft); color: var(--blue); }
+.sch-row.sch-prin { border-top: 1px dashed var(--line); }
+.sch-row.sch-prin .sch-no svg { width: 15px; height: 15px; }
+.io-note { margin: 2px 0 12px; }
+#monthsBox, #miBox, #rateBox { min-width: 0; }

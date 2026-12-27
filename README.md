@@ -11,6 +11,15 @@ website is a static site hosted on Vercel.
   - Daily finance (e.g. give ₹90,000 and collect ₹1,000 a day for 100 days = ₹1,00,000), with an option to skip Sundays
   - Weekly, monthly and one-time repayment
   - Installment amounts and the final due date are calculated automatically, and you can change them
+  - **Interest only** (v1.5): the customer pays only the interest every month and repays the full
+    principal at the end. Interest is a % a month (e.g. 2% of ₹1,00,000 = ₹2,000) or a fixed amount
+    a month. The duration is optional: leave it empty when you do not know when they will settle, and
+    the interest keeps falling due every month until they do. When recording a payment, choose
+    Auto (unpaid interest first, the rest to principal), Interest or Principal. Part of the principal
+    can be repaid early; with a % rate the monthly interest goes down from the next month. The loan
+    page shows principal left, interest received, interest pending, the monthly interest list and
+    "Settle in full". New sheet columns: Interest Only, Monthly Interest, Principal Left, Interest
+    Received, Interest Pending, Due Now (Customers) and Towards (Payments).
 - **Payments**: amount, date, day and time saved automatically, mode (Cash/UPI/Bank/Cheque/Waiver),
   reference. Balance after each payment. Admin can edit or delete payments.
 - **Status**: Active / Due Today / Overdue / **Collected** (completed), with colour coding everywhere

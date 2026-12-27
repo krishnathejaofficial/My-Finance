@@ -17,8 +17,8 @@
  * ===================================================================== */
 
 const APP_NAME = 'FinTrack';
-const APP_VERSION = '1.4.1';
-const SETUP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
+const SETUP_VERSION = '1.5.0';
 const DEFAULT_PASSWORD = 'admin@123';
 const SESSION_HOURS = 12;
 const REMEMBER_DAYS = 30;
@@ -96,7 +96,14 @@ const SCHEMA = {
     ['location', 'Location', 'text', 200],
     ['language', 'Language', 'text', 90],
     ['lateFee', 'Late Fee', 'money', 105],
-    ['lateFeeOff', 'No Late Fee', 'bool', 90]
+    ['lateFeeOff', 'No Late Fee', 'bool', 90],
+    // ---- interest-only loans: interest every month, principal at the end ----
+    ['interestOnly', 'Interest Only', 'bool', 95],
+    ['monthlyInterest', 'Monthly Interest', 'money', 115],
+    ['principalLeft', 'Principal Left', 'money', 115],
+    ['interestPaid', 'Interest Received', 'money', 120],
+    ['interestPending', 'Interest Pending', 'money', 115],
+    ['dueAmount', 'Due Now', 'money', 105]
   ],
   Payments: [
     ['id', 'Payment ID', 'text', 100],
@@ -112,7 +119,8 @@ const SCHEMA = {
     ['balanceAfter', 'Balance After', 'money', 115],
     ['recordedBy', 'Recorded By', 'text', 95],
     ['recordedAt', 'Recorded At', 'datetime', 145],
-    ['clientId', 'Device Ref', 'text', 130]
+    ['clientId', 'Device Ref', 'text', 130],
+    ['towards', 'Towards', 'text', 95]
   ],
   Capital: [
     ['id', 'Entry ID', 'text', 95],
@@ -369,6 +377,11 @@ const SCHEMA = {
 const DERIVED = ['totalPaid', 'balance', 'paidInstallments', 'nextDueDate', 'overdueAmount', 'lastPaymentDate', 'status'];
 const FREQUENCIES = ['Daily', 'Weekly', 'Monthly', 'One-time'];
 const PAY_MODES = ['Cash', 'UPI', 'Bank', 'Cheque', 'Other', 'Waiver'];
+// For interest-only loans a payment can be marked as interest or principal; blank means
+// "unpaid interest first, the rest to principal".
+const TOWARDS = ['Interest', 'Principal'];
+// Columns an interest-only loan recalculates on every load (besides DERIVED).
+const IO_COLS = ['interest', 'totalPayable', 'installments', 'installmentAmount', 'finalDueDate', 'principalLeft', 'interestPaid', 'interestPending', 'dueAmount'];
 
 const DEFAULT_SETTINGS = [
   ['BUSINESS_NAME', 'My Finance', 'Business name shown in the app, PDFs and messages'],
@@ -1339,23 +1352,28 @@ function lateFee_(c, paysAsc, today, cfg) {
   const expBy = function (k) { return k >= n ? total : Math.min(total, k * inst); };
   const pts = []; let cum = 0;
   paysAsc.forEach(function (p) { cum = round2_(cum + (Number(p.amount) || 0)); pts.push({ d: dayNum_(p.date), cum: cum }); });
+  const dues = sched.map(function (d, k) { return { d: dayNum_(d), need: expBy(k + 1), amt: expBy(k + 1) - expBy(k) }; });
+  return feeCore_(dues, pts, today, cfg);
+}
+
+/* dues: [{ d: day number, need: total due by then, amt: this due }], pts: [{ d, cum: total paid by then }]. */
+function feeCore_(dues, pts, today, cfg) {
   const cumAt = function (day) { let v = 0; for (let i = 0; i < pts.length && pts[i].d <= day; i++) v = pts[i].cum; return v; };
   const tDay = dayNum_(today), fromDay = dayNum_(cfg.from);
   let fee = 0;
-  for (let k = 1; k <= n; k++) {
-    const start = Math.max(dayNum_(sched[k - 1]) + cfg.grace + 1, fromDay);
-    if (start > tDay) continue;
-    const need = expBy(k), amt = need - expBy(k - 1);
-    if (amt <= 0) continue;
+  dues.forEach(function (x) {
+    const start = Math.max(x.d + cfg.grace + 1, fromDay);
+    if (start > tDay || x.amt <= 0) return;
+    const need = x.need, amt = x.amt;
     if (cfg.fixed) {
       let cleared = null;
       for (let i = 0; i < pts.length; i++) if (pts[i].cum + 0.005 >= need) { cleared = pts[i].d; break; }
       if (cleared === null || cleared >= start) fee += cfg.value;
-      continue;
+      return;
     }
     // Percent: walk day ranges between payments from start to today (inclusive).
     let day = start;
-    const marks = pts.filter(function (x) { return x.d > start && x.d <= tDay; }).map(function (x) { return x.d; });
+    const marks = pts.filter(function (p) { return p.d > start && p.d <= tDay; }).map(function (p) { return p.d; });
     marks.push(tDay + 1);
     marks.forEach(function (m) {
       if (m <= day) return;
@@ -1363,12 +1381,98 @@ function lateFee_(c, paysAsc, today, cfg) {
       fee += unpaid * cfg.value / 100 / 30 * (m - day);
       day = m;
     });
-  }
+  });
   if (cfg.cap > 0) fee = Math.min(fee, cfg.cap);
   return Math.round(fee);
 }
 
+/* Interest-only loan. Interest falls due every month (on the first due date and the same day each
+ * month after) while any principal is owed: a fixed amount, or rate % of the principal owed at the
+ * start of that month. The principal is due on the last month of the term, or whenever the customer
+ * settles when there is no term. A payment marked Interest goes to interest, one marked Principal
+ * goes to principal, and an unmarked one clears unpaid interest first and the rest goes to principal.
+ * Late fee (if on) applies to unpaid monthly interest only.
+ * The website has the same formula (js/app.js ioCalc). */
+function ioCalc_(c, pays, today, cfg) {
+  const P = round2_(c.principal), fixed = c.interestMode === 'FLAT', rate = num_(c.rate), mi = round2_(c.monthlyInterest);
+  const first = parseDate_(c.firstDueDate || c.startDate), term = Math.max(0, Math.round(num_(c.months)));
+  const dueDate = function (n) { return fmtDate_(addMonths_(first, n)); };
+  const amtFor = function (pr) { return pr <= 0.004 ? 0 : fixed ? mi : Math.round(pr * rate / 100); };
+  let prin = P, charged = 0, intPaid = 0, paid = 0, last = '', k = 0;
+  let periodStart = fmtDate_(parseDate_(c.startDate) || first), startPrin = P, frozen = false;
+  const dues = [], intPts = [], after = [];
+  const freeze = function () { if (!frozen) { startPrin = prin; frozen = true; } };
+  const charge = function (upTo) {
+    while (k < 2400) {
+      const d = dueDate(k);
+      if (d > upTo || prin <= 0.004) return;
+      freeze();
+      const a = amtFor(startPrin);
+      charged = round2_(charged + a);
+      dues.push({ date: d, amount: a, cum: charged });
+      periodStart = d; frozen = false; k++;
+    }
+  };
+  pays.forEach(function (p) {
+    charge(p.date);
+    if (p.date > periodStart) freeze();
+    const amt = round2_(num_(p.amount));
+    let toPrin = 0;
+    if (p.towards !== 'Interest') {
+      const pend = p.towards === 'Principal' ? 0 : Math.max(0, round2_(charged - intPaid));
+      toPrin = Math.max(0, Math.min(round2_(amt - Math.min(amt, pend)), prin));
+    }
+    prin = round2_(prin - toPrin); intPaid = round2_(intPaid + amt - toPrin);
+    paid = round2_(paid + amt); if (p.date > last) last = p.date;
+    intPts.push({ d: dayNum_(p.date), cum: intPaid });
+    after.push(Math.max(0, round2_(prin + charged - intPaid)));
+  });
+  charge(today);
+  const feeOn = cfg && cfg.on && cfg.value && !c.lateFeeOff && cfg.from;
+  const fee = feeOn ? feeCore_(dues.map(function (x) { return { d: dayNum_(x.date), need: x.cum, amt: x.amount }; }), intPts, today, cfg) : 0;
+  const intOwed = Math.max(0, round2_(charged + fee - intPaid));
+  const balance = round2_(prin + intOwed);
+  const termEnd = term > 0 ? dueDate(term - 1) : '';
+  let pastCharged = 0;
+  dues.forEach(function (x) { if (x.date < today) pastCharged = x.cum; });
+  let overdue = balance > 0 ? Math.max(0, round2_(pastCharged + fee - intPaid)) + (termEnd && termEnd < today ? prin : 0) : 0;
+  if (overdue < 1) overdue = 0;
+  const paidInst = dues.filter(function (x) { return x.cum <= intPaid + 0.005; }).length;
+  // Next date money is due: the first unpaid month, else the next month not already paid in advance.
+  let next = '', cum = charged, n = k;
+  const unpaid = dues.filter(function (x) { return x.cum > intPaid + 0.005; })[0];
+  if (unpaid) next = unpaid.date;
+  else if (prin > 0.004) {
+    for (let g = 0; g < 600; g++, n++) { cum = round2_(cum + amtFor(prin)); if (cum > intPaid + 0.005) { next = dueDate(n); break; } }
+  }
+  if (termEnd && prin > 0.004 && (!next || next > termEnd)) next = termEnd;
+  if (balance <= 0) next = '';
+  // Amount to collect now: interest up to the next due date (or today), plus principal when its date has come.
+  let dueAmt = 0;
+  if (balance > 0) {
+    const target = next && next > today ? next : today;
+    let need = 0;
+    dues.forEach(function (x) { if (x.date <= target) need = x.cum; });
+    for (let j = k, g = 0; g < 600 && prin > 0.004; j++, g++) { const d = dueDate(j); if (d > target) break; need = round2_(need + amtFor(prin)); }
+    // Can be more than today's balance: it includes interest for the coming due date.
+    dueAmt = round2_(Math.max(0, round2_(need + fee - intPaid)) + (termEnd && termEnd <= target ? prin : 0));
+  }
+  let status = 'Active';
+  if (balance <= 0) status = 'Completed';
+  else if (overdue > 0) status = 'Overdue';
+  else if (next && next === today) status = 'Due Today';
+  return {
+    totalPaid: paid, balance: balance, paidInstallments: paidInst, nextDueDate: next, overdueAmount: overdue, lastPaymentDate: last,
+    status: status, lateFee: fee, _after: after,
+    interest: charged, totalPayable: round2_(P + charged), installments: term || dues.length,
+    installmentAmount: prin > 0.004 ? amtFor(prin) : (dues.length ? dues[dues.length - 1].amount : amtFor(P)),
+    finalDueDate: termEnd || (prin <= 0.004 ? last : ''), principalLeft: prin, interestPaid: intPaid,
+    interestPending: Math.max(0, round2_(charged - intPaid)), dueAmount: dueAmt
+  };
+}
+
 function computeLoan_(c, pays, today, cfg) {
+  if (c.interestOnly) return ioCalc_(c, pays, today, cfg);
   const total = round2_(c.totalPayable);
   let paid = 0, last = '';
   pays.forEach(function (p) { paid += Number(p.amount) || 0; if (p.date > last) last = p.date; });
@@ -1428,10 +1532,13 @@ function loadDb_() {
     const list = (byCust[c.id] || []).sort(cmpPay_);
     const d = computeLoan_(c, list, today, cfg);
     let run = round2_(c.totalPayable);
-    list.forEach(function (p) {
+    list.forEach(function (p, i) {
       run = round2_(run - p.amount);
-      const nb = Math.max(0, run);
+      const nb = d._after ? d._after[i] : Math.max(0, run);
       if (round2_(p.balanceAfter) !== nb) { p.balanceAfter = nb; p._dirty = true; paymentsDirty = true; }
+    });
+    if (c.interestOnly) IO_COLS.forEach(function (k) {
+      if (String(c[k]) !== String(d[k])) { c[k] = d[k]; c._ioDirty = true; dirty = true; }
     });
     DERIVED.forEach(function (k) {
       if (String(c[k]) !== String(d[k])) { c[k] = d[k]; dirty = true; }
@@ -1455,6 +1562,14 @@ function writeDerived_(db) {
         const fr = sh.getRange(2, colIdx_(SH.C, 'lateFee'), last - 1, 1), fv = fr.getValues();
         db.customers.forEach(function (c) { if (c._feeDirty) { fv[c._row - 2] = [round2_(c.lateFee)]; c._feeDirty = false; } });
         fr.setValues(fv);
+      }
+      if (db.customers.some(function (c) { return c._ioDirty; })) {
+        IO_COLS.forEach(function (k) {
+          const type = typeOf_(SH.C, k), r = sh.getRange(2, colIdx_(SH.C, k), last - 1, 1), v = r.getValues();
+          db.customers.forEach(function (c) { if (c._ioDirty) v[c._row - 2] = [toCell_(c[k], type)]; });
+          r.setValues(v);
+        });
+        db.customers.forEach(function (c) { c._ioDirty = false; });
       }
     }
     db.dirty = false;
@@ -1510,6 +1625,7 @@ function saveCustomer_(req, ctx) {
 
   const principal = round2_(num_(c.principal));
   if (principal <= 0) throw err_('Principal amount must be greater than zero.');
+  if (c.interestOnly) return saveIoCustomer_(c, ctx, { name: name, phone: phone, email: email, principal: principal });
   const mode = c.interestMode === 'FLAT' ? 'FLAT' : 'PERCENT';
   const rate = round2_(num_(c.rate));
   const months = round2_(num_(c.months));
@@ -1544,10 +1660,49 @@ function saveCustomer_(req, ctx) {
     startDate: startDate, firstDueDate: firstDueDate,
     reminder: c.reminder !== false, notes: clean_(c.notes, 1000), updatedAt: new Date(),
     location: clean_(c.location, 500), language: LANGS.indexOf(c.language) >= 0 ? c.language : 'English',
-    lateFeeOff: !!c.lateFeeOff
+    lateFeeOff: !!c.lateFeeOff, interestOnly: false, monthlyInterest: 0, principalLeft: '', interestPaid: '', interestPending: '', dueAmount: ''
   };
   const sched = schedule_(rec);
   rec.finalDueDate = sched[sched.length - 1] || firstDueDate;
+  return storeCustomer_(c, rec, ctx, total);
+}
+
+/* Interest-only loan: interest every month (rate % or a fixed amount), principal at the end.
+ * The term in months is optional: 0 means "until the customer settles". */
+function saveIoCustomer_(c, ctx, b) {
+  const mode = c.interestMode === 'FLAT' ? 'FLAT' : 'PERCENT';
+  let rate = round2_(num_(c.rate)), mi;
+  if (mode === 'PERCENT') {
+    if (rate <= 0 || rate > 100) throw err_('Interest rate must be more than 0 and at most 100.');
+    mi = Math.round(b.principal * rate / 100);
+  } else {
+    mi = round2_(num_(c.monthlyInterest));
+    if (mi <= 0) throw err_('Enter the interest amount for each month.');
+    if (mi > b.principal) throw err_('Monthly interest cannot be more than the principal.');
+    rate = round2_(mi / b.principal * 100);
+  }
+  const months = Math.round(num_(c.months));
+  if (months < 0 || months > 600) throw err_('Duration must be between 0 and 600 months (0 = not fixed).');
+  const startDate = validDate_(c.startDate, 'Loan date');
+  const firstDueDate = validDate_(c.firstDueDate || fmtDate_(addMonths_(parseDate_(startDate), 1)), 'First due date');
+  if (firstDueDate < startDate) throw err_('First due date cannot be before the loan date.');
+  const rec = {
+    name: b.name, phone: b.phone, altPhone: cleanPhone_(c.altPhone), email: b.email,
+    address: clean_(c.address, 400), idProof: clean_(c.idProof, 120), guarantor: clean_(c.guarantor, 160),
+    loanType: 'Interest Only', principal: b.principal, interestMode: mode, rate: rate, months: months,
+    interest: 0, totalPayable: b.principal, frequency: 'Monthly', installments: months, installmentAmount: mi,
+    skipSundays: false, startDate: startDate, firstDueDate: firstDueDate,
+    finalDueDate: months > 0 ? fmtDate_(addMonths_(parseDate_(firstDueDate), months - 1)) : '',
+    reminder: c.reminder !== false, notes: clean_(c.notes, 1000), updatedAt: new Date(),
+    location: clean_(c.location, 500), language: LANGS.indexOf(c.language) >= 0 ? c.language : 'English',
+    lateFeeOff: !!c.lateFeeOff, interestOnly: true, monthlyInterest: mode === 'FLAT' ? mi : 0,
+    principalLeft: b.principal, interestPaid: 0, interestPending: 0, dueAmount: 0
+  };
+  return storeCustomer_(c, rec, ctx, b.principal);
+}
+
+function storeCustomer_(c, rec, ctx, total) {
+  const name = rec.name;
 
   if (c.id) {
     const cur = getById_(SH.C, c.id);
@@ -1567,7 +1722,7 @@ function saveCustomer_(req, ctx) {
   const id = nextId_('C', 1000);
   const obj = Object.assign({ id: id, shareKey: randKey_(), createdAt: new Date(), totalPaid: 0, balance: total, status: 'Active' }, rec);
   appendObj_(SH.C, obj);
-  log_(ctx.role, 'Customer created', id + ' ' + name + ' | Principal ' + inr_(principal) + ' | Total ' + inr_(total));
+  log_(ctx.role, 'Customer created', id + ' ' + name + ' | Principal ' + inr_(rec.principal) + (rec.interestOnly ? ' | Interest only ' + inr_(rec.installmentAmount) + '/month' : ' | Total ' + inr_(total)));
   return { id: id };
 }
 
@@ -1607,7 +1762,8 @@ function paymentFields_(p) {
   return {
     amount: amount, date: date, time: time12_(p.time),
     day: Utilities.formatDate(parseDate_(date), tz_(), 'EEEE'),
-    mode: mode, reference: clean_(p.reference, 80), note: clean_(p.note, 300)
+    mode: mode, reference: clean_(p.reference, 80), note: clean_(p.note, 300),
+    towards: pick_(p.towards, TOWARDS, '')
   };
 }
 
@@ -1623,7 +1779,9 @@ function addPayment_(req, ctx) {
     if (dup) return { id: dup.id, customerId: dup.customerId, duplicate: true };
   }
   const f = paymentFields_(p);
-  if (f.amount > c.balance + 0.5 && !req.allowExcess) throw err_('Amount is more than the balance (' + inr_(c.balance) + ').');
+  // Interest-only: the customer may also pay the coming month's interest.
+  const limit = c.interestOnly ? Math.max(c.balance, c.dueAmount) + c.installmentAmount : c.balance;
+  if (f.amount > limit + 0.5 && !req.allowExcess) throw err_('Amount is more than the balance (' + inr_(c.balance) + ').');
   const id = nextId_('P', 100000);
   appendObj_(SH.P, Object.assign({
     id: id, customerId: c.id, customerName: c.name, clientId: clientId,
@@ -1823,10 +1981,11 @@ function publicStatement_(id, key) {
   if (!c || !c.shareKey || !safeEq_(c.shareKey, String(key))) throw err_('This link is invalid or has expired.', 'NOT_FOUND');
   const s = readSettings_();
   const pays = db.payments.filter(function (p) { return p.customerId === c.id; }).sort(cmpPay_).reverse().slice(0, 40)
-    .map(function (p) { return { date: p.date, time: p.time, day: p.day, amount: p.amount, mode: p.mode, balanceAfter: p.balanceAfter }; });
+    .map(function (p) { return { date: p.date, time: p.time, day: p.day, amount: p.amount, mode: p.mode, balanceAfter: p.balanceAfter, towards: p.towards }; });
   const pick = ['id', 'name', 'loanType', 'principal', 'interest', 'totalPayable', 'totalPaid', 'balance', 'installmentAmount',
     'frequency', 'installments', 'paidInstallments', 'startDate', 'firstDueDate', 'finalDueDate', 'nextDueDate',
-    'overdueAmount', 'status', 'skipSundays', 'lateFee'];
+    'overdueAmount', 'status', 'skipSundays', 'lateFee', 'interestOnly', 'interestMode', 'rate', 'months', 'monthlyInterest',
+    'principalLeft', 'interestPaid', 'interestPending', 'dueAmount'];
   const cust = {};
   pick.forEach(function (k) { cust[k] = c[k]; });
   return {
@@ -1973,7 +2132,7 @@ function emailCustomers_(db, s) {
     const sched = schedule_(c);
     const target = c.nextDueDate > today ? c.nextDueDate : today;
     const k = sched.filter(function (d) { return d <= target; }).length;
-    const dueNow = Math.max(0, Math.min(c.balance, round2_((k >= sched.length ? c.totalPayable : Math.min(c.totalPayable, k * c.installmentAmount)) - c.totalPaid)));
+    const dueNow = c.interestOnly ? round2_(c.dueAmount) : Math.max(0, Math.min(c.balance, round2_((k >= sched.length ? c.totalPayable : Math.min(c.totalPayable, k * c.installmentAmount)) - c.totalPaid)));
     const body = fill_(s['TPL_REMINDER' + (LANG_SUFFIX[c.language] || '')] || s.TPL_REMINDER, {
       name: c.name, business: s.BUSINESS_NAME, due_amount: inr_(dueNow), due_date: niceDate_(c.nextDueDate),
       paid: inr_(c.totalPaid), total: inr_(c.totalPayable), balance: inr_(c.balance), overdue: inr_(c.overdueAmount),
